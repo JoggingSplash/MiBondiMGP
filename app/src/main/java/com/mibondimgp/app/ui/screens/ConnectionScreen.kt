@@ -7,11 +7,12 @@ import android.content.pm.PackageManager
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Looper
 import android.view.MotionEvent
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.core.content.ContextCompat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,8 +41,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,10 +53,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.data.model.RoutePoint
 import com.mibondimgp.app.domain.routing.ConnectionPlan
@@ -393,163 +403,276 @@ private fun ConnectionMap(
     onMapTap: (RoutePoint) -> Unit
 ) {
     val context = LocalContext.current
-    val userLocation = remember(context) { getLastKnownUserLocation(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasLocationPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    var userLocation by remember { mutableStateOf(getLastKnownUserLocation(context)) }
+    var recenterTrigger by remember { mutableIntStateOf(0) }
+    var centeredOnceOnUser by remember { mutableStateOf(false) }
 
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            MapView(ctx).apply {
-                setTileSource(TileSourceFactory.MAPNIK)
-                setMultiTouchControls(true)
-                minZoomLevel = 4.0
-                maxZoomLevel = 19.5
-                setOnTouchListener { view, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                            view.parent?.requestDisallowInterceptTouchEvent(true)
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                            view.parent?.requestDisallowInterceptTouchEvent(false)
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        hasLocationPermission = granted || hasLocationPermission(context)
+        if (hasLocationPermission) {
+            userLocation = getLastKnownUserLocation(context)
+            recenterTrigger++
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasLocationPermission) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, hasLocationPermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasLocationPermission = hasLocationPermission(context)
+                if (hasLocationPermission) {
+                    getLastKnownUserLocation(context)?.let { loc ->
+                        userLocation = loc
                     }
-                    false
-                }
-                val initialCenter = if (userLocation != null) {
-                    GeoPoint(userLocation.latitude, userLocation.longitude)
-                } else {
-                    GeoPoint(
-                        AppConstants.Defaults.MDP_CENTER_LAT,
-                        AppConstants.Defaults.MDP_CENTER_LON
-                    )
-                }
-                setExpectedCenter(initialCenter)
-                controller.setZoom(if (userLocation != null) 15.0 else AppConstants.Defaults.MAP_DEFAULT_ZOOM)
-                controller.setCenter(initialCenter)
-                onResume()
-            }
-        },
-        update = { mapView ->
-            mapView.overlays.clear()
-
-            val tapReceiver = object : MapEventsReceiver {
-                override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                    if (p != null) {
-                        onMapTap(RoutePoint(p.latitude, p.longitude))
-                    }
-                    return true
-                }
-
-                override fun longPressHelper(p: GeoPoint?): Boolean = false
-            }
-            mapView.overlays.add(MapEventsOverlay(tapReceiver))
-
-            mstEdges.forEach { edge ->
-                if (edge.segmentPoints.size >= 2) {
-                    val mstLine = Polyline().apply {
-                        setPoints(edge.segmentPoints.map { GeoPoint(it.lat, it.lon) })
-                        outlinePaint.color = MgpColors.AtlanticCyan.copy(alpha = 0.35f).toArgb()
-                        outlinePaint.strokeWidth = 4f
-                    }
-                    mapView.overlays.add(mstLine)
                 }
             }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
 
-            plan?.legs?.forEach { leg ->
-                val geo = leg.segmentPoints.map { GeoPoint(it.lat, it.lon) }
-                if (geo.size >= 2) {
-                    val legLine = Polyline().apply {
-                        setPoints(geo)
-                        outlinePaint.color = Color(leg.colorHex).toArgb()
-                        outlinePaint.strokeWidth = 11f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                    }
-                    mapView.overlays.add(legLine)
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val listener = LocationListener { loc ->
+            userLocation = loc
+        }
+        if (hasLocationPermission && lm != null) {
+            runCatching {
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 4_000L, 10f, listener, Looper.getMainLooper())
+                }
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4_000L, 10f, listener, Looper.getMainLooper())
                 }
             }
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { lm?.removeUpdates(listener) }
+        }
+    }
 
-            if (userLocation != null) {
-                val userMarker = Marker(mapView).apply {
-                    position = GeoPoint(userLocation.latitude, userLocation.longitude)
-                    title = AppConstants.Messages.MINI_MAP_USER_LOCATION
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setSize(24, 24)
-                        setColor(MgpColors.AtlanticCyan.toArgb())
-                        setStroke(4, MgpColors.DeepOcean.toArgb())
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                MapView(ctx).apply {
+                    setTileSource(TileSourceFactory.MAPNIK)
+                    setMultiTouchControls(true)
+                    minZoomLevel = 4.0
+                    maxZoomLevel = 19.5
+                    setOnTouchListener { view, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                                view.parent?.requestDisallowInterceptTouchEvent(true)
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                                view.parent?.requestDisallowInterceptTouchEvent(false)
+                        }
+                        false
+                    }
+                    val initialCenter = if (userLocation != null) {
+                        centeredOnceOnUser = true
+                        GeoPoint(userLocation!!.latitude, userLocation!!.longitude)
+                    } else {
+                        GeoPoint(
+                            AppConstants.Defaults.MDP_CENTER_LAT,
+                            AppConstants.Defaults.MDP_CENTER_LON
+                        )
+                    }
+                    setExpectedCenter(initialCenter)
+                    controller.setZoom(if (userLocation != null) 15.0 else AppConstants.Defaults.MAP_DEFAULT_ZOOM)
+                    controller.setCenter(initialCenter)
+                    onResume()
+                }
+            },
+            update = { mapView ->
+                mapView.overlays.clear()
+
+                val tapReceiver = object : MapEventsReceiver {
+                    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                        if (p != null) {
+                            onMapTap(RoutePoint(p.latitude, p.longitude))
+                        }
+                        return true
+                    }
+
+                    override fun longPressHelper(p: GeoPoint?): Boolean = false
+                }
+                mapView.overlays.add(MapEventsOverlay(tapReceiver))
+
+                mstEdges.forEach { edge ->
+                    if (edge.segmentPoints.size >= 2) {
+                        val mstLine = Polyline().apply {
+                            setPoints(edge.segmentPoints.map { GeoPoint(it.lat, it.lon) })
+                            outlinePaint.color = MgpColors.AtlanticCyan.copy(alpha = 0.35f).toArgb()
+                            outlinePaint.strokeWidth = 4f
+                        }
+                        mapView.overlays.add(mstLine)
                     }
                 }
-                mapView.overlays.add(userMarker)
-            }
 
-            origin?.let { o ->
-                val oGeo = GeoPoint(o.lat, o.lon)
-                val radiusCircle = Polygon().apply {
-                    points = Polygon.pointsAsCircle(oGeo, AppConstants.Routing.MAX_WALK_RADIUS_METERS)
-                    fillPaint.color = MgpColors.SeafoamGreen.copy(alpha = 0.12f).toArgb()
-                    outlinePaint.color = MgpColors.SeafoamGreen.copy(alpha = 0.5f).toArgb()
-                    outlinePaint.strokeWidth = 2f
-                }
-                mapView.overlays.add(radiusCircle)
-                val marker = Marker(mapView).apply {
-                    position = oGeo
-                    title = "Origen"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setSize(32, 32)
-                        setColor(MgpColors.SeafoamGreen.toArgb())
-                        setStroke(5, MgpColors.DeepOcean.toArgb())
+                plan?.legs?.forEach { leg ->
+                    val geo = leg.segmentPoints.map { GeoPoint(it.lat, it.lon) }
+                    if (geo.size >= 2) {
+                        val legLine = Polyline().apply {
+                            setPoints(geo)
+                            outlinePaint.color = Color(leg.colorHex).toArgb()
+                            outlinePaint.strokeWidth = 11f
+                            outlinePaint.strokeCap = Paint.Cap.ROUND
+                            outlinePaint.strokeJoin = Paint.Join.ROUND
+                        }
+                        mapView.overlays.add(legLine)
                     }
                 }
-                mapView.overlays.add(marker)
-            }
 
-            destination?.let { d ->
-                val dGeo = GeoPoint(d.lat, d.lon)
-                val radiusCircle = Polygon().apply {
-                    points = Polygon.pointsAsCircle(dGeo, AppConstants.Routing.MAX_WALK_RADIUS_METERS)
-                    fillPaint.color = MgpColors.CoralAlert.copy(alpha = 0.12f).toArgb()
-                    outlinePaint.color = MgpColors.CoralAlert.copy(alpha = 0.5f).toArgb()
-                    outlinePaint.strokeWidth = 2f
-                }
-                mapView.overlays.add(radiusCircle)
-                val marker = Marker(mapView).apply {
-                    position = dGeo
-                    title = "Destino"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setSize(32, 32)
-                        setColor(MgpColors.CoralAlert.toArgb())
-                        setStroke(5, MgpColors.DeepOcean.toArgb())
+                if (userLocation != null) {
+                    val uGeo = GeoPoint(userLocation!!.latitude, userLocation!!.longitude)
+                    val userMarker = Marker(mapView).apply {
+                        position = uGeo
+                        title = AppConstants.Messages.MINI_MAP_USER_LOCATION
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setSize(26, 26)
+                            setColor(MgpColors.AtlanticCyan.toArgb())
+                            setStroke(4, MgpColors.DeepOcean.toArgb())
+                        }
+                    }
+                    mapView.overlays.add(userMarker)
+
+                    val recenterTag = "recenter_$recenterTrigger"
+                    if ((!centeredOnceOnUser && origin == null && destination == null) ||
+                        (recenterTrigger > 0 && mapView.tag != recenterTag)
+                    ) {
+                        centeredOnceOnUser = true
+                        mapView.tag = recenterTag
+                        mapView.controller.setZoom(15.2)
+                        mapView.controller.animateTo(uGeo)
                     }
                 }
-                mapView.overlays.add(marker)
-            }
 
-            val zoomKey = "${origin?.lat}_${destination?.lat}_${plan?.totalMinutes}"
-            if (mapView.tag != zoomKey && origin != null && destination != null) {
-                mapView.tag = zoomKey
-                val allPoints = buildList {
-                    add(GeoPoint(origin.lat, origin.lon))
-                    add(GeoPoint(destination.lat, destination.lon))
-                    plan?.legs?.forEach { leg ->
-                        leg.segmentPoints.forEach { add(GeoPoint(it.lat, it.lon)) }
+                origin?.let { o ->
+                    val oGeo = GeoPoint(o.lat, o.lon)
+                    val radiusCircle = Polygon().apply {
+                        points = Polygon.pointsAsCircle(oGeo, AppConstants.Routing.MAX_WALK_RADIUS_METERS)
+                        fillPaint.color = MgpColors.SeafoamGreen.copy(alpha = 0.12f).toArgb()
+                        outlinePaint.color = MgpColors.SeafoamGreen.copy(alpha = 0.5f).toArgb()
+                        outlinePaint.strokeWidth = 2f
                     }
+                    mapView.overlays.add(radiusCircle)
+                    val marker = Marker(mapView).apply {
+                        position = oGeo
+                        title = "Origen"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setSize(32, 32)
+                            setColor(MgpColors.SeafoamGreen.toArgb())
+                            setStroke(5, MgpColors.DeepOcean.toArgb())
+                        }
+                    }
+                    mapView.overlays.add(marker)
                 }
-                if (allPoints.size >= 2) {
-                    val box = BoundingBox.fromGeoPoints(allPoints)
-                    mapView.post {
-                        if (mapView.width > 0 && mapView.height > 0) {
-                            mapView.zoomToBoundingBox(box, false, 72)
+
+                destination?.let { d ->
+                    val dGeo = GeoPoint(d.lat, d.lon)
+                    val radiusCircle = Polygon().apply {
+                        points = Polygon.pointsAsCircle(dGeo, AppConstants.Routing.MAX_WALK_RADIUS_METERS)
+                        fillPaint.color = MgpColors.CoralAlert.copy(alpha = 0.12f).toArgb()
+                        outlinePaint.color = MgpColors.CoralAlert.copy(alpha = 0.5f).toArgb()
+                        outlinePaint.strokeWidth = 2f
+                    }
+                    mapView.overlays.add(radiusCircle)
+                    val marker = Marker(mapView).apply {
+                        position = dGeo
+                        title = "Destino"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setSize(32, 32)
+                            setColor(MgpColors.CoralAlert.toArgb())
+                            setStroke(5, MgpColors.DeepOcean.toArgb())
+                        }
+                    }
+                    mapView.overlays.add(marker)
+                }
+
+                val zoomKey = "${origin?.lat}_${destination?.lat}_${plan?.totalMinutes}"
+                if (mapView.tag != zoomKey && origin != null && destination != null) {
+                    mapView.tag = zoomKey
+                    val allPoints = buildList {
+                        add(GeoPoint(origin.lat, origin.lon))
+                        add(GeoPoint(destination.lat, destination.lon))
+                        plan?.legs?.forEach { leg ->
+                            leg.segmentPoints.forEach { add(GeoPoint(it.lat, it.lon)) }
+                        }
+                    }
+                    if (allPoints.size >= 2) {
+                        val box = BoundingBox.fromGeoPoints(allPoints)
+                        mapView.post {
+                            if (mapView.width > 0 && mapView.height > 0) {
+                                mapView.zoomToBoundingBox(box, false, 72)
+                            }
                         }
                     }
                 }
-            }
 
-            mapView.invalidate()
+                mapView.invalidate()
+            }
+        )
+
+        Surface(
+            shape = CircleShape,
+            color = MgpColors.DeepOcean.copy(alpha = 0.9f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(12.dp)
+                .border(1.dp, MgpColors.AtlanticCyan.copy(alpha = 0.7f), CircleShape)
+        ) {
+            IconButton(
+                onClick = {
+                    if (!hasLocationPermission(context)) {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    } else {
+                        userLocation = getLastKnownUserLocation(context) ?: userLocation
+                        recenterTrigger++
+                    }
+                },
+                modifier = Modifier.size(42.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MyLocation,
+                    contentDescription = AppConstants.Messages.MINI_MAP_USER_LOCATION,
+                    tint = MgpColors.AtlanticCyan,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
-    )
+    }
+}
+
+private fun hasLocationPermission(context: Context): Boolean {
+    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+    return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
 }
 
 @SuppressLint("MissingPermission")
