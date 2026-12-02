@@ -82,8 +82,8 @@ object MuniJsonParser {
                 "sentido",
                 "linea"
             ) ?: ""
-            val lat = obj.firstDouble("latitud", "lat", "y")
-            val lon = obj.firstDouble("longitud", "lon", "lng", "x")
+            val lat = obj.firstDouble("LatitudParada", "latitud", "lat", "y")
+            val lon = obj.firstDouble("LongitudParada", "longitud", "lon", "lng", "x")
             StopOption(id = id.trim(), name = stripCitySuffix(name), flag = flag.trim(), lat = lat, lon = lon)
         }
     }
@@ -126,6 +126,13 @@ object MuniJsonParser {
             val unitId = obj.firstString("interno", "coche", "unidad", "idCoche")
             val etaMinutes = parseMinutesFromText(etaText)
             val distance = obj.firstDouble("distancia", "metros")?.toInt()
+            val rawLat = obj.firstDouble("latitud", "lat", "y")
+            val rawLon = obj.firstDouble("longitud", "lon", "lng", "x")
+            val (lat, lon) = if (rawLat != null && rawLon != null && rawLat != 0.0 && rawLon != 0.0) {
+                if (rawLat < -50.0 && rawLon > -45.0) rawLon to rawLat else rawLat to rawLon
+            } else {
+                null to null
+            }
             ArrivalInfo(
                 lineCode = lineCode.trim(),
                 lineName = lineName.trim(),
@@ -133,20 +140,23 @@ object MuniJsonParser {
                 etaText = etaText.trim(),
                 etaMinutes = etaMinutes,
                 distanceMeters = distance,
-                unitId = unitId?.trim()
+                unitId = unitId?.trim(),
+                lat = lat,
+                lon = lon
             )
         }
     }
 
     fun parseRoute(raw: String, lineCode: String, subline: String): RouteTrack {
-        val rawObjects = extractObjects(raw)
+        val rawObjects = extractRouteObjects(raw, subline)
+        val dirKeys = arrayOf("sentido", "sublinea", "esVuelta", "idaVuelta", "direccion")
         val hasExplicitDirection = rawObjects.any { obj ->
-            val dir = obj.firstString("TipoRecorrido", "sentido", "sublinea", "esVuelta", "idaVuelta", "direccion")
+            val dir = obj.firstString(*dirKeys)
             matchesSubline(dir, subline) == true
         }
         val objects = if (hasExplicitDirection) {
             rawObjects.filter { obj ->
-                val dir = obj.firstString("TipoRecorrido", "sentido", "sublinea", "esVuelta", "idaVuelta", "direccion")
+                val dir = obj.firstString(*dirKeys)
                 matchesSubline(dir, subline) != false
             }
         } else {
@@ -163,6 +173,14 @@ object MuniJsonParser {
         var lastBranchCode: String? = null
 
         for (obj in objects) {
+            val semicolonDesc = obj.firstString("Descripcion")?.takeIf { it.contains(";") }
+            val semicolonParts = semicolonDesc?.split(";")?.map { it.trim() }
+            val parsedDescName = semicolonParts?.let { parts ->
+                parts.getOrNull(2)?.takeIf { it.isNotBlank() }
+                    ?: parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+            }
+            val parsedDescCode = semicolonParts?.firstOrNull()?.takeIf { it.isNotBlank() }
+
             val branchLabel = obj.firstString(
                 "DescripcionBandera",
                 "DescripcionCortaBandera",
@@ -171,7 +189,7 @@ object MuniJsonParser {
                 "ramal",
                 "bandera",
                 "nombreRamal"
-            )
+            ) ?: parsedDescName ?: obj.firstString("AbreviaturaBanderaSMP")
             val branchCode = obj.firstString(
                 "IdRecorrido",
                 "codigoRecorrido",
@@ -179,8 +197,9 @@ object MuniJsonParser {
                 "codBandera",
                 "idBandera",
                 "codRamal",
-                "idRamal"
-            )
+                "idRamal",
+                "AbreviaturaBanderaSMP"
+            ) ?: parsedDescCode
             val rawBranch = branchLabel ?: branchCode
             val rawLat = obj.firstDouble("latitud", "lat", "y")
             val rawLon = obj.firstDouble("longitud", "lon", "lng", "x")
@@ -188,8 +207,9 @@ object MuniJsonParser {
                 val (lat, lon) = if (rawLat < -50.0 && rawLon > -45.0) rawLon to rawLat else rawLat to rawLon
                 val order = obj.firstDouble("orden", "secuencia", "nroOrden", "idOrden")?.toInt()
                 val baseLabel = rawBranch ?: lastRawBranch
-                val majorJump = (lastLat != null && lastLon != null &&
-                    (kotlin.math.abs(lat - lastLat!!) > 0.010 || kotlin.math.abs(lon - lastLon!!) > 0.010))
+                val hasMonotonicOrder = (order != null && lastOrder != null && order >= lastOrder!!)
+                val majorJump = branchCode == null && !hasMonotonicOrder && (lastLat != null && lastLon != null &&
+                    (kotlin.math.abs(lat - lastLat!!) > 0.035 || kotlin.math.abs(lon - lastLon!!) > 0.035))
                 val orderReset = (order != null && lastOrder != null && order < lastOrder!!)
                 val codeChanged = (branchCode != null && lastBranchCode != null && branchCode != lastBranchCode)
                 if (majorJump || orderReset || codeChanged) {
@@ -210,11 +230,17 @@ object MuniJsonParser {
                 lastRawBranch = baseLabel
                 if (branchCode != null) lastBranchCode = branchCode
 
-                val label = obj.firstString("descripcion", "nombre", "parada", "calle")
-                val isStop = obj.firstString("esParada", "parada", "identificadorParada") != null ||
+                val label = if (semicolonDesc != null) null else obj.firstString("descripcion", "nombre", "parada", "calle")
+                val isStop = obj.firstBoolean("IsPuntoPaso") == true ||
+                    obj.firstString("esParada", "parada", "identificadorParada") != null ||
                     obj.firstString("tipo")?.contains("parada", ignoreCase = true) == true
                 val pt = RoutePoint(lat = lat, lon = lon, label = label, isStop = isStop)
-                groupedPoints.getOrPut(branchName) { mutableListOf() }.add(pt)
+                if (pt.lat != groupedPoints[branchName]?.lastOrNull()?.lat ||
+                    pt.lon != groupedPoints[branchName]?.lastOrNull()?.lon ||
+                    pt.isStop
+                ) {
+                    groupedPoints.getOrPut(branchName) { mutableListOf() }.add(pt)
+                }
                 if (isStop) groupedStops.getOrPut(branchName) { mutableListOf() }.add(pt)
             } else {
                 val branchName = rawBranch ?: "Ramal A"
@@ -278,14 +304,40 @@ object MuniJsonParser {
         }
     }
 
+    private fun extractRouteObjects(raw: String, subline: String): List<JsonObject> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val root = runCatching { json.parseToJsonElement(trimmed) }.getOrNull() ?: return emptyList()
+        if (root is JsonObject) {
+            val dirKeys = if (subline == AppConstants.Defaults.SUBLINE_INBOUND) {
+                listOf("vuelta", "recorridoVuelta", "inbound")
+            } else {
+                listOf("ida", "recorridoIda", "outbound")
+            }
+            for (key in dirKeys) {
+                val child = root.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+                if (child != null) {
+                    val unwrapped = unwrapObjects(child)
+                    if (unwrapped.isNotEmpty()) return unwrapped
+                }
+            }
+        }
+        return unwrapObjects(root)
+    }
+
     private fun parseCoordinateString(encoded: String): List<RoutePoint> {
-        return encoded.split(";", "|")
+        return encoded.split(";", "|", "\n", " ")
             .mapNotNull { pair ->
                 val parts = pair.trim().split(",")
                 if (parts.size >= 2) {
-                    val lat = parts[0].trim().toDoubleOrNull()
-                    val lon = parts[1].trim().toDoubleOrNull()
-                    if (lat != null && lon != null) RoutePoint(lat, lon) else null
+                    val rawLat = parts[0].trim().toDoubleOrNull()
+                    val rawLon = parts[1].trim().toDoubleOrNull()
+                    if (rawLat != null && rawLon != null && rawLat != 0.0 && rawLon != 0.0) {
+                        val (lat, lon) = if (rawLat < -50.0 && rawLon > -45.0) rawLon to rawLat else rawLat to rawLon
+                        RoutePoint(lat, lon)
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }
@@ -347,6 +399,19 @@ object MuniJsonParser {
             val prim = entry.value as? JsonPrimitive ?: continue
             val content = prim.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
             if (content != null) return content
+        }
+        return null
+    }
+
+    private fun JsonObject.firstBoolean(vararg keys: String): Boolean? {
+        for (key in keys) {
+            val entry = entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: continue
+            val prim = entry.value as? JsonPrimitive ?: continue
+            val norm = prim.contentOrNull?.trim()?.lowercase() ?: continue
+            when (norm) {
+                "true", "1", "si", "sí" -> return true
+                "false", "0", "no" -> return false
+            }
         }
         return null
     }

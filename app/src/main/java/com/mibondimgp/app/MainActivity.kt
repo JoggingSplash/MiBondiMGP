@@ -148,6 +148,7 @@ private fun MiBondiRootScreen(viewModel: MiBondiViewModel) {
                 onSelectLine = viewModel::selectLine,
                 onSelectSubline = viewModel::selectSubline,
                 onSelectBranch = viewModel::selectBranch,
+                onRefreshArrivals = viewModel::refreshArrivals,
                 modifier = Modifier.padding(innerPadding)
             )
 

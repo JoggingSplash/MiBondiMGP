@@ -15,12 +15,17 @@ import com.mibondimgp.app.data.model.StreetOption
 import com.mibondimgp.app.data.remote.SessionStatus
 import com.mibondimgp.app.data.repository.DemoTransitData
 import com.mibondimgp.app.data.repository.TransitRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 // Estado principal de la UI
 data class MainUiState(
@@ -115,6 +120,28 @@ class MiBondiViewModel(
             val line = _uiState.value.selectedLine
             selectLine(line)
             loadRoute(line.code, _uiState.value.selectedSubline)
+            prefetchRemainingRoutes(_uiState.value.lines, line.code, _uiState.value.selectedSubline, demoMode)
+        }
+    }
+
+    private fun prefetchRemainingRoutes(
+        lines: List<BusLine>,
+        activeLineCode: String,
+        subline: String,
+        demoMode: Boolean
+    ) {
+        if (demoMode) return
+        viewModelScope.launch {
+            val gate = Semaphore(PREFETCH_CONCURRENCY)
+            coroutineScope {
+                lines.filter { it.code != activeLineCode }.map { line ->
+                    async {
+                        gate.withPermit {
+                            repository.getRoute(line.code, subline, demoMode = false)
+                        }
+                    }
+                }.awaitAll()
+            }
         }
     }
 
@@ -280,19 +307,24 @@ class MiBondiViewModel(
     ) {
         val demoMode = _uiState.value.demoMode
         viewModelScope.launch {
-            val collected = mutableListOf<StopOption>()
-            for (inter in intersections.take(5)) {
-                val res = repository.getStops(lineCode, streetCode, inter.code, demoMode)
-                if (res is ApiResult.Success) {
-                    res.data.forEach { st ->
-                        val enrichedName = if (st.name.startsWith("Parada ") || st.name == st.id) {
-                            "${_uiState.value.selectedStreet?.name.orEmpty()} y ${inter.name}".trim()
+            val collected = coroutineScope {
+                intersections.take(5).map { inter ->
+                    async {
+                        val res = repository.getStops(lineCode, streetCode, inter.code, demoMode)
+                        if (res is ApiResult.Success) {
+                            res.data.map { st ->
+                                val enrichedName = if (st.name.startsWith("Parada ") || st.name == st.id) {
+                                    "${_uiState.value.selectedStreet?.name.orEmpty()} y ${inter.name}".trim()
+                                } else {
+                                    st.name
+                                }
+                                st.copy(name = enrichedName)
+                            }
                         } else {
-                            st.name
+                            emptyList()
                         }
-                        collected.add(st.copy(name = enrichedName))
                     }
-                }
+                }.awaitAll().flatten()
             }
             val unique = collected.distinctBy { "${it.id}_${it.flag}" }
             if (unique.isNotEmpty()) {
@@ -533,5 +565,9 @@ class MiBondiViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return MiBondiViewModel(repository) as T
         }
+    }
+
+    companion object {
+        private const val PREFETCH_CONCURRENCY = 3
     }
 }

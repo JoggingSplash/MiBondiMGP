@@ -39,7 +39,9 @@ data class ArrivalInfo(
     val etaText: String,
     val etaMinutes: Int?,
     val distanceMeters: Int? = null,
-    val unitId: String? = null
+    val unitId: String? = null,
+    val lat: Double? = null,
+    val lon: Double? = null
 )
 
 // Punto geográfico de un recorrido o parada sobre el mapa .

@@ -1,9 +1,15 @@
 package com.mibondimgp.app
 
+import com.mibondimgp.app.data.model.RouteTrack
 import com.mibondimgp.app.data.remote.MuniJsonParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 // Pruebas unitarias para el parser tolerante de respuestas
 class MuniJsonParserTest {
@@ -83,8 +89,8 @@ class MuniJsonParserTest {
             [
               {"bandera": "563", "latitud": -38.0005, "longitud": -57.5502},
               {"bandera": "563", "latitud": -38.0044, "longitud": -57.5471},
-              {"bandera": "563", "latitud": -38.0285, "longitud": -57.5338},
-              {"bandera": "563", "latitud": -38.0315, "longitud": -57.5350}
+              {"bandera": "563", "latitud": -38.0485, "longitud": -57.5338},
+              {"bandera": "563", "latitud": -38.0515, "longitud": -57.5350}
             ]
         """.trimIndent()
 
@@ -131,5 +137,124 @@ class MuniJsonParserTest {
         assertEquals(2, track.branches.size)
         assertEquals(2, track.branches[0].points.size)
         assertEquals(2, track.branches[1].points.size)
+    }
+
+    @Test
+    fun parseRoute_keepsSingleBranchOnLongHighwayStretchWithIncreasingOrder() {
+        val raw = """
+            [
+              {"DescripcionBandera": "717", "orden": 1, "latitud": -38.0005, "longitud": -57.5502},
+              {"DescripcionBandera": "717", "orden": 2, "latitud": -37.9810, "longitud": -57.6020},
+              {"DescripcionBandera": "717", "orden": 3, "latitud": -37.9585, "longitud": -57.6450}
+            ]
+        """.trimIndent()
+
+        val track = MuniJsonParser.parseRoute(raw, lineCode = "717", subline = "0")
+        assertEquals(1, track.branches.size)
+        assertEquals(3, track.branches[0].points.size)
+    }
+
+    @Test
+    fun parseRoute_line501RealFixtureSeparatesBranchesAndStops() {
+        val raw = javaClass.classLoader!!
+            .getResourceAsStream("route_501_ida.json")!!
+            .bufferedReader()
+            .use { it.readText() }
+
+        val track = MuniJsonParser.parseRoute(raw, lineCode = "93", subline = "0")
+        assertEquals(3, track.branches.size)
+        assertTrue(track.branches.any { it.name.contains("A STA ROSA", ignoreCase = true) })
+        assertTrue(track.branches.any { it.name.contains("AL REGIONAL", ignoreCase = true) || it.name.contains("A REGIONAL", ignoreCase = true) })
+        assertTrue(track.branches.all { it.stops.isNotEmpty() && it.stops.all { s -> s.isStop } })
+        assertValidMgpTrack(track)
+
+        val stopsRaw = readFixture("stops_501.json")
+        val stops = MuniJsonParser.parseStops(stopsRaw)
+        assertTrue(stops.isNotEmpty())
+        assertTrue(stops.any { s -> track.branches.any { b -> b.name.equals(s.flag, ignoreCase = true) } })
+    }
+
+    @Test
+    fun parseRoute_realFixturesFor511_521_717_batan_areSeparatedAndValid() {
+        val cases = listOf(
+            Triple("route_511_ida.json", "98", 2),
+            Triple("route_521_ida.json", "100", 2),
+            Triple("route_717_ida.json", "127", 2),
+            Triple("route_batan_ida.json", "344", 26)
+        )
+        for ((fixture, code, minBranches) in cases) {
+            val track = MuniJsonParser.parseRoute(readFixture(fixture), lineCode = code, subline = "0")
+            assertTrue("$fixture should have at least $minBranches branches", track.branches.size >= minBranches)
+            assertValidMgpTrack(track)
+        }
+    }
+
+    private fun readFixture(name: String): String {
+        return javaClass.classLoader!!
+            .getResourceAsStream(name)!!
+            .bufferedReader()
+            .use { it.readText() }
+    }
+
+    private fun assertValidMgpTrack(track: RouteTrack) {
+        for (branch in track.branches) {
+            assertTrue("Branch ${branch.name} should have points", branch.points.isNotEmpty())
+            assertTrue("Branch ${branch.name} should have stops", branch.stops.isNotEmpty())
+
+            for (pt in branch.points) {
+                assertTrue(
+                    "Lat ${pt.lat} out of Mar del Plata bounds in ${branch.name}",
+                    pt.lat in MDP_MIN_LAT..MDP_MAX_LAT
+                )
+                assertTrue(
+                    "Lon ${pt.lon} out of Mar del Plata bounds in ${branch.name}",
+                    pt.lon in MDP_MIN_LON..MDP_MAX_LON
+                )
+            }
+
+            for (i in 1 until branch.points.size) {
+                val prev = branch.points[i - 1]
+                val curr = branch.points[i]
+                assertFalse(
+                    "Consecutive duplicate point in ${branch.name} at index $i",
+                    prev.lat == curr.lat && prev.lon == curr.lon
+                )
+                val distMeters = haversineMeters(prev.lat, prev.lon, curr.lat, curr.lon)
+                assertTrue(
+                    "Jump of ${distMeters}m exceeds ${MAX_CONSECUTIVE_JUMP_METERS}m in ${branch.name}",
+                    distMeters <= MAX_CONSECUTIVE_JUMP_METERS
+                )
+            }
+
+            for (stop in branch.stops) {
+                val minDist = branch.points.minOf { pt ->
+                    haversineMeters(stop.lat, stop.lon, pt.lat, pt.lon)
+                }
+                assertTrue(
+                    "Stop in ${branch.name} is ${minDist}m away from route polyline",
+                    minDist <= MAX_STOP_TO_ROUTE_METERS
+                )
+            }
+        }
+    }
+
+    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+            sin(dLon / 2) * sin(dLon / 2)
+        val c = 2 * atan2(sqrt(a), sqrt(1 - a))
+        return EARTH_RADIUS_METERS * c
+    }
+
+    companion object {
+        private const val EARTH_RADIUS_METERS = 6_371_000.0
+        private const val MAX_CONSECUTIVE_JUMP_METERS = 6_500.0
+        private const val MAX_STOP_TO_ROUTE_METERS = 25.0
+        private const val MDP_MIN_LAT = -38.30
+        private const val MDP_MAX_LAT = -37.80
+        private const val MDP_MIN_LON = -57.95
+        private const val MDP_MAX_LON = -57.45
     }
 }

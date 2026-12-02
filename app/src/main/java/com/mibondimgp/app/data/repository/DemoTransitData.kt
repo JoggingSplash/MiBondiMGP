@@ -14,7 +14,6 @@ import com.mibondimgp.app.data.model.StreetOption
 object DemoTransitData {
 
     val busLines: List<BusLine> = listOf(
-        BusLine("120", "120", "Transporte MGP", 0xFF00B4D8),
         BusLine("511", "511", "Peralta Ramos", 0xFFFFB703),
         BusLine("512", "512", "Peralta Ramos", 0xFFFB8500),
         BusLine("521", "521", "12 de Octubre", 0xFF06D6A0),
@@ -412,7 +411,7 @@ object DemoTransitData {
                     RoutePoint(-38.0044, -57.5471, "Centro · San Martín y San Luis", isStop = true)
                 )
             )
-            "512", "523", "533", "541", "554", "562", "573", "591", "715", "717", "720", "120" ->
+            "512", "523", "533", "541", "554", "562", "573", "591", "715", "717", "720" ->
                 listOf(branchSpecsForSingleLine(lineCode, isOutbound, dirSuffix))
             else -> listOf(
                 "Ramal A · Costa / Centro ($dirSuffix)" to listOf(

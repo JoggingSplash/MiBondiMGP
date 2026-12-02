@@ -34,15 +34,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,10 +60,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.mibondimgp.app.core.AppConstants
+import com.mibondimgp.app.data.model.ArrivalInfo
 import com.mibondimgp.app.data.model.BusLine
 import com.mibondimgp.app.data.model.RoutePoint
+import com.mibondimgp.app.data.model.StopOption
 import com.mibondimgp.app.ui.theme.MgpColors
 import com.mibondimgp.app.ui.viewmodel.MainUiState
+import kotlinx.coroutines.delay
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
@@ -71,6 +78,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 // Sección Recorridos: selector de línea, dropdown de ramales con trazado propio y mapa centrado en Mar del Plata.
 @Composable
@@ -79,6 +87,7 @@ fun RoutesScreen(
     onSelectLine: (BusLine) -> Unit,
     onSelectSubline: (String) -> Unit,
     onSelectBranch: (String) -> Unit,
+    onRefreshArrivals: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lineColor = Color(state.selectedLine.colorHex)
@@ -87,6 +96,23 @@ fun RoutesScreen(
     val activeBranch = branches.firstOrNull { it.id == state.selectedBranchId } ?: branches.firstOrNull()
     val activeColor = activeBranch?.let { Color(it.colorHex) } ?: lineColor
     val activePoints = activeBranch?.points ?: route?.points.orEmpty()
+    val activeStops = activeBranch?.stops ?: route?.stops.orEmpty()
+
+    var elapsedSeconds by remember(state.arrivals, state.selectedLine.code) { mutableLongStateOf(0L) }
+    LaunchedEffect(state.arrivals, state.selectedLine.code) {
+        elapsedSeconds = 0L
+        while (true) {
+            delay(AppConstants.Defaults.ARRIVAL_TICK_MS)
+            elapsedSeconds += 1L
+        }
+    }
+
+    LaunchedEffect(state.selectedLine.code, state.selectedStop?.id, state.demoMode) {
+        while (true) {
+            delay(LIVE_POLL_INTERVAL_MS)
+            onRefreshArrivals()
+        }
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "route_bus")
     val routeProgress by infiniteTransition.animateFloat(
@@ -191,11 +217,59 @@ fun RoutesScreen(
                 OsmRouteMap(
                     branchKey = "${state.selectedLine.code}_${state.selectedSubline}_${activeBranch?.id}_${activePoints.size}",
                     activePoints = activePoints,
+                    activeStops = activeStops,
+                    selectedStop = state.selectedStop,
                     activeColor = activeColor,
-                    arrivalsCount = state.arrivals.size.coerceAtLeast(2),
-                    arrivalLabels = state.arrivals.map { it.unitId ?: it.etaText },
+                    arrivals = state.arrivals,
+                    elapsedSeconds = elapsedSeconds,
                     busProgress = routeProgress
                 )
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MgpColors.DeepOcean.copy(alpha = 0.88f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .border(1.dp, activeColor.copy(alpha = 0.6f), RoundedCornerShape(50))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (state.arrivals.isNotEmpty()) MgpColors.SeafoamGreen
+                                    else MgpColors.TransitGold
+                                )
+                        )
+                        Text(
+                            text = if (state.arrivals.isNotEmpty()) {
+                                "En vivo · ${state.arrivals.size} u."
+                            } else {
+                                "Sin arribos"
+                            },
+                            color = MgpColors.TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        IconButton(
+                            onClick = onRefreshArrivals,
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Actualizar rastreo",
+                                tint = activeColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
 
                 if (state.isLoadingRoute) {
                     Box(
@@ -353,22 +427,21 @@ private fun SublineChip(
 private fun OsmRouteMap(
     branchKey: String,
     activePoints: List<RoutePoint>,
+    activeStops: List<RoutePoint>,
+    selectedStop: StopOption?,
     activeColor: Color,
-    arrivalsCount: Int,
-    arrivalLabels: List<String>,
+    arrivals: List<ArrivalInfo>,
+    elapsedSeconds: Long,
     busProgress: Float
 ) {
-    val busPositions = remember(activePoints, busProgress, arrivalsCount) {
-        if (activePoints.isEmpty()) {
-            emptyList()
-        } else {
-            val count = arrivalsCount.coerceIn(1, 5)
-            (0 until count).map { i ->
-                val offsetProgress = (busProgress + (i.toFloat() / count)) % 1f
-                val label = arrivalLabels.getOrNull(i) ?: "Bondi ${i + 1}"
-                label to interpolateAlongRoute(activePoints, offsetProgress)
-            }
-        }
+    val busPositions = remember(activePoints, selectedStop, arrivals, elapsedSeconds, busProgress) {
+        computeLiveBusPositions(
+            activePoints = activePoints,
+            selectedStop = selectedStop,
+            arrivals = arrivals,
+            elapsedSeconds = elapsedSeconds,
+            fallbackProgress = busProgress
+        )
     }
 
     AndroidView(
@@ -477,6 +550,39 @@ private fun OsmRouteMap(
                 }
             }
 
+            val stopDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setSize(20, 20)
+                setColor(MgpColors.TransitGold.toArgb())
+                setStroke(3, MgpColors.DeepOcean.toArgb())
+            }
+            activeStops.forEach { st ->
+                val stopMarker = Marker(mapView).apply {
+                    position = GeoPoint(st.lat, st.lon)
+                    title = st.label ?: "Parada"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = stopDrawable
+                }
+                mapView.overlays.add(stopMarker)
+            }
+
+            if (selectedStop?.lat != null && selectedStop.lon != null &&
+                selectedStop.lat != 0.0 && selectedStop.lon != 0.0
+            ) {
+                val targetMarker = Marker(mapView).apply {
+                    position = GeoPoint(selectedStop.lat, selectedStop.lon)
+                    title = "${selectedStop.id} · ${selectedStop.name}"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setSize(32, 32)
+                        setColor(MgpColors.SeafoamGreen.toArgb())
+                        setStroke(5, MgpColors.DeepOcean.toArgb())
+                    }
+                }
+                mapView.overlays.add(targetMarker)
+            }
+
             val busIcon = createBusMarkerDrawable(mapView.context, activeColor.toArgb())
             busPositions.forEach { (label, busPos) ->
                 val busMarker = Marker(mapView).apply {
@@ -568,6 +674,100 @@ private fun computeBearingDegrees(from: GeoPoint, to: GeoPoint): Float {
     val y = sin(dLon) * cos(lat2)
     val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
     return ((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0).toFloat()
+}
+
+private const val LIVE_POLL_INTERVAL_MS = 15_000L
+private const val URBAN_BUS_SPEED_MPS = 5.5
+private const val EARTH_RADIUS_METERS = 6_371_000.0
+
+private fun computeLiveBusPositions(
+    activePoints: List<RoutePoint>,
+    selectedStop: StopOption?,
+    arrivals: List<ArrivalInfo>,
+    elapsedSeconds: Long,
+    fallbackProgress: Float
+): List<Pair<String, RoutePoint>> {
+    if (arrivals.isEmpty()) return emptyList()
+
+    val targetIdx = if (selectedStop?.lat != null && selectedStop.lon != null && activePoints.isNotEmpty()) {
+        findClosestPointIndex(activePoints, selectedStop.lat, selectedStop.lon)
+    } else {
+        (activePoints.size - 1).coerceAtLeast(0)
+    }
+
+    return arrivals.take(6).mapIndexedNotNull { idx, arrival ->
+        val label = buildString {
+            append(arrival.unitId ?: "Unidad ${idx + 1}")
+            append(" · ")
+            append(arrival.etaText)
+        }
+        if (arrival.lat != null && arrival.lon != null) {
+            label to RoutePoint(arrival.lat, arrival.lon)
+        } else if (activePoints.isNotEmpty()) {
+            val baseMeters = arrival.distanceMeters?.toDouble()
+                ?: arrival.etaMinutes?.let { it * 60.0 * URBAN_BUS_SPEED_MPS }
+            val point = if (baseMeters != null) {
+                val remainingMeters = (baseMeters - elapsedSeconds * URBAN_BUS_SPEED_MPS).coerceAtLeast(0.0)
+                stepBackAlongRouteMeters(activePoints, targetIdx, remainingMeters)
+            } else {
+                val offsetProgress = (fallbackProgress + (idx.toFloat() / arrivals.size.coerceAtLeast(1))) % 1f
+                interpolateAlongRoute(activePoints, offsetProgress)
+            }
+            label to point
+        } else {
+            null
+        }
+    }
+}
+
+private fun findClosestPointIndex(points: List<RoutePoint>, lat: Double, lon: Double): Int {
+    var bestIdx = 0
+    var bestDist = Double.MAX_VALUE
+    points.forEachIndexed { idx, pt ->
+        val d = haversineMeters(pt.lat, pt.lon, lat, lon)
+        if (d < bestDist) {
+            bestDist = d
+            bestIdx = idx
+        }
+    }
+    return bestIdx
+}
+
+private fun stepBackAlongRouteMeters(
+    points: List<RoutePoint>,
+    targetIdx: Int,
+    distanceMeters: Double
+): RoutePoint {
+    if (points.size <= 1 || targetIdx <= 0 || distanceMeters <= 0.0) {
+        return points.getOrElse(targetIdx.coerceIn(0, points.lastIndex)) { points.first() }
+    }
+    var remaining = distanceMeters
+    var idx = targetIdx.coerceIn(1, points.lastIndex)
+    while (idx > 0) {
+        val curr = points[idx]
+        val prev = points[idx - 1]
+        val seg = haversineMeters(prev.lat, prev.lon, curr.lat, curr.lon)
+        if (seg >= remaining && seg > 0.0) {
+            val t = remaining / seg
+            return RoutePoint(
+                lat = curr.lat + (prev.lat - curr.lat) * t,
+                lon = curr.lon + (prev.lon - curr.lon) * t
+            )
+        }
+        remaining -= seg
+        idx--
+    }
+    return points.first()
+}
+
+private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLon = Math.toRadians(lon2 - lon1)
+    val a = sin(dLat / 2) * sin(dLat / 2) +
+        cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+        sin(dLon / 2) * sin(dLon / 2)
+    val c = 2 * atan2(sqrt(a), sqrt(1 - a))
+    return EARTH_RADIUS_METERS * c
 }
 
 private fun interpolateAlongRoute(points: List<RoutePoint>, progress: Float): RoutePoint {
