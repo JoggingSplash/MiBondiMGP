@@ -1,9 +1,17 @@
 package com.mibondimgp.app.ui.screens
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationManager
 import android.view.MotionEvent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -365,14 +373,17 @@ private fun PlannerModeChip(
             Text(
                 text = " $label",
                 color = MgpColors.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
-@SuppressLint("ClickableViewAccessibility")
+@SuppressLint("ClickableViewAccessibility", "MissingPermission")
 @Composable
 private fun ConnectionMap(
     origin: RoutePoint?,
@@ -381,10 +392,13 @@ private fun ConnectionMap(
     mstEdges: List<GraphEdge>,
     onMapTap: (RoutePoint) -> Unit
 ) {
+    val context = LocalContext.current
+    val userLocation = remember(context) { getLastKnownUserLocation(context) }
+
     AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = { context ->
-            MapView(context).apply {
+        factory = { ctx ->
+            MapView(ctx).apply {
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 minZoomLevel = 4.0
@@ -398,13 +412,17 @@ private fun ConnectionMap(
                     }
                     false
                 }
-                val mdpCenter = GeoPoint(
-                    AppConstants.Defaults.MDP_CENTER_LAT,
-                    AppConstants.Defaults.MDP_CENTER_LON
-                )
-                setExpectedCenter(mdpCenter)
-                controller.setZoom(AppConstants.Defaults.MAP_DEFAULT_ZOOM)
-                controller.setCenter(mdpCenter)
+                val initialCenter = if (userLocation != null) {
+                    GeoPoint(userLocation.latitude, userLocation.longitude)
+                } else {
+                    GeoPoint(
+                        AppConstants.Defaults.MDP_CENTER_LAT,
+                        AppConstants.Defaults.MDP_CENTER_LON
+                    )
+                }
+                setExpectedCenter(initialCenter)
+                controller.setZoom(if (userLocation != null) 15.0 else AppConstants.Defaults.MAP_DEFAULT_ZOOM)
+                controller.setCenter(initialCenter)
                 onResume()
             }
         },
@@ -446,6 +464,21 @@ private fun ConnectionMap(
                     }
                     mapView.overlays.add(legLine)
                 }
+            }
+
+            if (userLocation != null) {
+                val userMarker = Marker(mapView).apply {
+                    position = GeoPoint(userLocation.latitude, userLocation.longitude)
+                    title = AppConstants.Messages.MINI_MAP_USER_LOCATION
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setSize(24, 24)
+                        setColor(MgpColors.AtlanticCyan.toArgb())
+                        setStroke(4, MgpColors.DeepOcean.toArgb())
+                    }
+                }
+                mapView.overlays.add(userMarker)
             }
 
             origin?.let { o ->
@@ -517,4 +550,20 @@ private fun ConnectionMap(
             mapView.invalidate()
         }
     )
+}
+
+@SuppressLint("MissingPermission")
+private fun getLastKnownUserLocation(context: Context): Location? {
+    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+    if (fine != PackageManager.PERMISSION_GRANTED && coarse != PackageManager.PERMISSION_GRANTED) {
+        return null
+    }
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+    val gpsEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+    val netEnabled = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    if (!gpsEnabled && !netEnabled) return null
+    val gpsLoc = if (gpsEnabled) runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull() else null
+    val netLoc = if (netEnabled) runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull() else null
+    return gpsLoc ?: netLoc
 }

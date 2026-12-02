@@ -117,21 +117,25 @@ object TransitGraphRouter {
             val fallbackColor = line?.colorHex ?: AppConstants.Defaults.FALLBACK_COLOR_HEX
 
             for (branch in track.branches) {
-                val stopSource = branch.stops.ifEmpty { branch.points }
-                if (stopSource.size < 2) continue
+                val rawPoints = branch.points.ifEmpty { branch.stops }
+                if (rawPoints.size < 2) continue
+
+                val sampledIndices = sampleBranchNodeIndices(rawPoints)
+                if (sampledIndices.size < 2) continue
 
                 val branchNodeIds = mutableListOf<Int>()
                 val pointIndices = mutableListOf<Int>()
 
-                stopSource.forEachIndexed { idx, pt ->
+                sampledIndices.forEachIndexed { orderIdx, ptIdx ->
+                    val pt = rawPoints[ptIdx]
                     val nodeId = nodes.size
-                    val label = pt.label?.takeIf { it.isNotBlank() } ?: "Parada ${idx + 1}"
+                    val label = pt.label?.takeIf { it.isNotBlank() } ?: "Parada ${orderIdx + 1}"
                     nodes.add(
                         StopNode(
                             id = nodeId,
                             lineCode = lineCode,
                             lineName = lineName,
-                            branchId = branch.id,
+                            branchId = "${lineCode}_${branch.id}",
                             branchName = branch.name,
                             colorHex = if (branch.colorHex != 0L) branch.colorHex else fallbackColor,
                             lat = pt.lat,
@@ -140,7 +144,7 @@ object TransitGraphRouter {
                         )
                     )
                     branchNodeIds.add(nodeId)
-                    pointIndices.add(findClosestPointIndex(branch.points, pt.lat, pt.lon))
+                    pointIndices.add(ptIdx)
                 }
 
                 for (i in 0 until branchNodeIds.size - 1) {
@@ -153,8 +157,8 @@ object TransitGraphRouter {
                         AppConstants.Routing.STOP_DWELL_MINUTES
                     val startIdx = pointIndices[i]
                     val endIdx = pointIndices[i + 1]
-                    val segment = if (branch.points.isNotEmpty() && endIdx >= startIdx) {
-                        branch.points.subList(startIdx, (endIdx + 1).coerceAtMost(branch.points.size))
+                    val segment = if (endIdx >= startIdx) {
+                        rawPoints.subList(startIdx, (endIdx + 1).coerceAtMost(rawPoints.size))
                     } else {
                         listOf(
                             RoutePoint(uNode.lat, uNode.lon),
@@ -193,7 +197,7 @@ object TransitGraphRouter {
                 for (dy in -1..1) {
                     val candidates = spatialGrid[cx + dx to cy + dy] ?: continue
                     for (v in candidates) {
-                        if (u.id == v.id || u.lineCode == v.lineCode) continue
+                        if (u.id == v.id || u.branchId == v.branchId) continue
                         val dist = haversineMeters(u.lat, u.lon, v.lat, v.lon)
                         if (dist <= AppConstants.Routing.MAX_TRANSFER_DISTANCE_METERS) {
                             val walkMin = (dist / AppConstants.Routing.WALKING_SPEED_MPS) / 60.0
@@ -404,6 +408,26 @@ object TransitGraphRouter {
             estimatedMinutes = run.sumOf { it.weightMinutes }.roundToInt().coerceAtLeast(1),
             segmentPoints = combinedPoints
         )
+    }
+
+    private const val NODE_SAMPLE_SPACING_METERS = 200.0
+
+    private fun sampleBranchNodeIndices(points: List<RoutePoint>): List<Int> {
+        if (points.size <= 2) return points.indices.toList()
+        val selected = mutableListOf(0)
+        var lastPt = points.first()
+        for (i in 1 until points.lastIndex) {
+            val pt = points[i]
+            val dist = haversineMeters(lastPt.lat, lastPt.lon, pt.lat, pt.lon)
+            if (pt.isStop || dist >= NODE_SAMPLE_SPACING_METERS) {
+                selected.add(i)
+                lastPt = pt
+            }
+        }
+        if (selected.last() != points.lastIndex) {
+            selected.add(points.lastIndex)
+        }
+        return selected
     }
 
     private fun findClosestPointIndex(points: List<RoutePoint>, lat: Double, lon: Double): Int {
