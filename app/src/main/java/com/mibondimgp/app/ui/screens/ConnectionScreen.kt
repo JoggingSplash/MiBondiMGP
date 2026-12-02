@@ -13,6 +13,12 @@ import android.os.Looper
 import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -86,6 +92,7 @@ fun ConnectionScreen(
     onEnsureNetworkReady: () -> Unit,
     onSelectOrigin: (RoutePoint) -> Unit,
     onSelectDestination: (RoutePoint) -> Unit,
+    onSelectPlan: (Int) -> Unit,
     onClearPoints: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -238,94 +245,136 @@ fun ConnectionScreen(
             }
         }
 
-        ConnectionResultCard(state = state)
+        ConnectionResultCard(
+            state = state,
+            onSelectPlan = onSelectPlan
+        )
     }
 }
 
 @Composable
-private fun ConnectionResultCard(state: MainUiState) {
+private fun ConnectionResultCard(
+    state: MainUiState,
+    onSelectPlan: (Int) -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MgpColors.OceanCard,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 210.dp)
+            .heightIn(max = 260.dp)
             .border(1.dp, MgpColors.BorderSubtle, RoundedCornerShape(20.dp))
     ) {
-        val plan = state.connectionPlan
+        val plans = state.connectionPlans
         when {
-            plan != null -> {
+            plans.isNotEmpty() -> {
                 LazyColumn(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "~${plan.totalMinutes} min · " + if (plan.transfersCount == 0) {
-                                    "Directo"
-                                } else {
-                                    "${plan.transfersCount} transbordo(s)"
-                                },
-                                color = MgpColors.SeafoamGreen,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "Caminata: ${plan.originWalkMeters + plan.destinationWalkMeters} m",
-                                color = MgpColors.TextSecondary,
-                                fontSize = 12.sp
-                            )
+                    itemsIndexed(plans) { index, plan ->
+                        val isSelected = index == state.selectedConnectionIndex
+                        val primaryColor = Color(plan.legs.first().colorHex)
+                        val busCountLabel = if (plan.legs.size == 1) {
+                            "1 bondi · Directo"
+                        } else {
+                            "${plan.legs.size} bondis · ${plan.transfersCount} transbordo(s)"
                         }
-                    }
-                    items(plan.legs) { leg ->
-                        val legColor = Color(leg.colorHex)
-                        Row(
+                        val lineSequence = plan.legs.joinToString(" → ") { it.lineName }
+
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MgpColors.OceanSurface)
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) MgpColors.OceanElevated else MgpColors.OceanSurface
+                                )
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) primaryColor else MgpColors.BorderSubtle,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onSelectPlan(index) }
+                                .animateContentSize()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(legColor.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.DirectionsBus,
-                                    contentDescription = null,
-                                    tint = legColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "$busCountLabel · $lineSequence",
+                                        color = if (isSelected) primaryColor else MgpColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "~${plan.totalMinutes} min · Caminata ${plan.originWalkMeters + plan.destinationWalkMeters} m",
+                                        color = MgpColors.TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Línea ${leg.lineName} · ${leg.branchName}",
-                                    color = MgpColors.TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = "Subí: ${leg.boardStopName} → Bajate: ${leg.alightStopName}",
-                                    color = MgpColors.TextSecondary,
-                                    fontSize = 11.sp
-                                )
+
+                            AnimatedVisibility(
+                                visible = isSelected,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    plan.legs.forEach { leg ->
+                                        val legColor = Color(leg.colorHex)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MgpColors.DeepOcean.copy(alpha = 0.55f))
+                                                .padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(legColor.copy(alpha = 0.2f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DirectionsBus,
+                                                    contentDescription = null,
+                                                    tint = legColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Línea ${leg.lineName} · ${leg.branchName}",
+                                                    color = MgpColors.TextPrimary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                                Text(
+                                                    text = "Subí: ${leg.boardStopName} → Bajate: ${leg.alightStopName}",
+                                                    color = MgpColors.TextSecondary,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Text(
+                                                text = "${leg.estimatedMinutes} min",
+                                                color = legColor,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            Text(
-                                text = "${leg.estimatedMinutes} min",
-                                color = legColor,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
                         }
                     }
                 }

@@ -170,6 +170,7 @@ private fun MiBondiRootScreen(viewModel: MiBondiViewModel) {
                 onEnsureNetworkReady = viewModel::ensureNetworkGraphReady,
                 onSelectOrigin = viewModel::setConnectionOrigin,
                 onSelectDestination = viewModel::setConnectionDestination,
+                onSelectPlan = viewModel::selectConnectionPlan,
                 onClearPoints = viewModel::clearConnectionPoints,
                 modifier = Modifier.padding(innerPadding)
             )

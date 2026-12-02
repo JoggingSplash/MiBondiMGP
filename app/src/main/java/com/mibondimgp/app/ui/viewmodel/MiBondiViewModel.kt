@@ -65,6 +65,8 @@ data class MainUiState(
     val showCloudflareDialog: Boolean = false,
     val connectionOrigin: RoutePoint? = null,
     val connectionDestination: RoutePoint? = null,
+    val connectionPlans: List<ConnectionPlan> = emptyList(),
+    val selectedConnectionIndex: Int = 0,
     val connectionPlan: ConnectionPlan? = null,
     val connectionSearched: Boolean = false,
     val isBuildingNetworkGraph: Boolean = false,
@@ -586,6 +588,8 @@ class MiBondiViewModel(
         _uiState.update {
             it.copy(
                 connectionOrigin = point,
+                connectionPlans = emptyList(),
+                selectedConnectionIndex = 0,
                 connectionPlan = null,
                 connectionSearched = false
             )
@@ -599,6 +603,8 @@ class MiBondiViewModel(
         _uiState.update {
             it.copy(
                 connectionDestination = point,
+                connectionPlans = emptyList(),
+                selectedConnectionIndex = 0,
                 connectionPlan = null,
                 connectionSearched = false
             )
@@ -613,8 +619,20 @@ class MiBondiViewModel(
             it.copy(
                 connectionOrigin = null,
                 connectionDestination = null,
+                connectionPlans = emptyList(),
+                selectedConnectionIndex = 0,
                 connectionPlan = null,
                 connectionSearched = false
+            )
+        }
+    }
+
+    fun selectConnectionPlan(index: Int) {
+        _uiState.update { state ->
+            val plan = state.connectionPlans.getOrNull(index) ?: return@update state
+            state.copy(
+                selectedConnectionIndex = index,
+                connectionPlan = plan
             )
         }
     }
@@ -633,8 +651,8 @@ class MiBondiViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBuildingNetworkGraph = true) }
             val graph = getOrBuildNetworkGraph()
-            val plan = withContext(Dispatchers.Default) {
-                TransitGraphRouter.findOptimalConnection(
+            val plans = withContext(Dispatchers.Default) {
+                TransitGraphRouter.findAllConnections(
                     graph = graph,
                     originLat = origin.lat,
                     originLon = origin.lon,
@@ -644,7 +662,9 @@ class MiBondiViewModel(
             }
             _uiState.update {
                 it.copy(
-                    connectionPlan = plan,
+                    connectionPlans = plans,
+                    selectedConnectionIndex = 0,
+                    connectionPlan = plans.firstOrNull(),
                     connectionSearched = true,
                     isBuildingNetworkGraph = false,
                     networkMstEdges = graph.mstEdges

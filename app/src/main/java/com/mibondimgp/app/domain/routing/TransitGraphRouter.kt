@@ -183,7 +183,7 @@ object TransitGraphRouter {
             }
         }
 
-        val cellSize = 0.002 // no magic value
+        val cellSize = SPATIAL_GRID_CELL_DEGREES
         val spatialGrid = mutableMapOf<Pair<Int, Int>, MutableList<StopNode>>()
         for (node in nodes) {
             val cell = (node.lat / cellSize).toInt() to (node.lon / cellSize).toInt()
@@ -242,6 +242,13 @@ object TransitGraphRouter {
         )
     }
 
+    private data class PrevStep(
+        val prevNodeId: Int,
+        val prevTransfers: Int,
+        val prevArrivedByTransfer: Boolean,
+        val edge: GraphEdge
+    )
+
     fun findOptimalConnection(
         graph: TransitNetworkGraph,
         originLat: Double,
@@ -251,7 +258,28 @@ object TransitGraphRouter {
         maxWalkRadiusMeters: Double = AppConstants.Routing.MAX_WALK_RADIUS_METERS,
         maxTransfers: Int = AppConstants.Routing.MAX_TRANSFERS
     ): ConnectionPlan? {
-        if (graph.nodes.isEmpty()) return null
+        return findAllConnections(
+            graph = graph,
+            originLat = originLat,
+            originLon = originLon,
+            destLat = destLat,
+            destLon = destLon,
+            maxWalkRadiusMeters = maxWalkRadiusMeters,
+            maxTransfers = maxTransfers
+        ).firstOrNull()
+    }
+
+    fun findAllConnections(
+        graph: TransitNetworkGraph,
+        originLat: Double,
+        originLon: Double,
+        destLat: Double,
+        destLon: Double,
+        maxWalkRadiusMeters: Double = AppConstants.Routing.MAX_WALK_RADIUS_METERS,
+        maxTransfers: Int = AppConstants.Routing.MAX_TRANSFERS,
+        maxPlans: Int = MAX_CONNECTION_PLANS
+    ): List<ConnectionPlan> {
+        if (graph.nodes.isEmpty()) return emptyList()
 
         val originCandidates = graph.nodes.mapNotNull { node ->
             val d = haversineMeters(originLat, originLon, node.lat, node.lon)
@@ -261,88 +289,156 @@ object TransitGraphRouter {
             val d = haversineMeters(destLat, destLon, node.lat, node.lon)
             if (d <= maxWalkRadiusMeters) node to d else null
         }
-        if (originCandidates.isEmpty() || destCandidates.isEmpty()) return null
+        if (originCandidates.isEmpty() || destCandidates.isEmpty()) return emptyList()
 
         val destComponents = destCandidates.map { graph.componentOfNode[it.first.id] }.toSet()
         val hasConnectedPair = originCandidates.any { graph.componentOfNode[it.first.id] in destComponents }
-        if (!hasConnectedPair) return null
+        if (!hasConnectedPair) return emptyList()
 
         val destDistById = destCandidates.associate { it.first.id to it.second }
         val originDistById = originCandidates.associate { it.first.id to it.second }
+        val plansBySignature = linkedMapOf<String, Pair<Double, ConnectionPlan>>()
+
+        fun registerPlan(totalCostMinutes: Double, plan: ConnectionPlan) {
+            val sig = plan.legs.joinToString("->") { it.lineCode }
+            val existing = plansBySignature[sig]
+            if (existing == null || totalCostMinutes < existing.first) {
+                plansBySignature[sig] = totalCostMinutes to plan
+            }
+        }
+
+        val originsByBranch = originCandidates.groupBy { it.first.branchId }
+        val destsByBranch = destCandidates.groupBy { it.first.branchId }
+        for ((branchId, oList) in originsByBranch) {
+            val dList = destsByBranch[branchId] ?: continue
+            var bestDirectCost = Double.MAX_VALUE
+            var bestDirectPlan: ConnectionPlan? = null
+            for ((oNode, oWalk) in oList) {
+                val oWalkMin = (oWalk / AppConstants.Routing.WALKING_SPEED_MPS) / 60.0
+                for ((dNode, dWalk) in dList) {
+                    if (dNode.id <= oNode.id) continue
+                    val directEdges = collectDirectBranchEdges(graph, oNode.id, dNode.id, branchId) ?: continue
+                    val dWalkMin = (dWalk / AppConstants.Routing.WALKING_SPEED_MPS) / 60.0
+                    val rideMin = directEdges.sumOf { it.weightMinutes }
+                    val totalCost = oWalkMin + rideMin + dWalkMin
+                    if (totalCost < bestDirectCost) {
+                        bestDirectCost = totalCost
+                        val leg = buildLeg(graph.nodes, directEdges)
+                        bestDirectPlan = ConnectionPlan(
+                            legs = listOf(leg),
+                            transfersCount = 0,
+                            originWalkMeters = oWalk.roundToInt(),
+                            destinationWalkMeters = dWalk.roundToInt(),
+                            totalMinutes = totalCost.roundToInt().coerceAtLeast(1),
+                            boardStop = oNode,
+                            alightStop = dNode
+                        )
+                    }
+                }
+            }
+            if (bestDirectPlan != null) {
+                registerPlan(bestDirectCost, bestDirectPlan)
+            }
+        }
 
         data class State(
             val nodeId: Int,
             val transfers: Int,
+            val arrivedByTransfer: Boolean,
             val costMinutes: Double
         ) : Comparable<State> {
             override fun compareTo(other: State): Int = costMinutes.compareTo(other.costMinutes)
         }
 
-        data class PrevStep(
-            val prevNodeId: Int,
-            val prevTransfers: Int,
-            val edge: GraphEdge
-        )
-
-        val bestCost = mutableMapOf<Pair<Int, Int>, Double>()
-        val prevMap = mutableMapOf<Pair<Int, Int>, PrevStep>()
+        val bestCost = mutableMapOf<Triple<Int, Int, Boolean>, Double>()
+        val prevMap = mutableMapOf<Triple<Int, Int, Boolean>, PrevStep>()
         val pq = PriorityQueue<State>()
 
         for ((node, walkMeters) in originCandidates) {
             val initWalkMin = (walkMeters / AppConstants.Routing.WALKING_SPEED_MPS) / 60.0
-            val key = node.id to 0
+            val key = Triple(node.id, 0, false)
             if (initWalkMin < (bestCost[key] ?: Double.MAX_VALUE)) {
                 bestCost[key] = initWalkMin
-                pq.add(State(node.id, 0, initWalkMin))
+                pq.add(State(node.id, 0, false, initWalkMin))
             }
         }
 
-        var bestGoalKey: Pair<Int, Int>? = null
-        var bestTotalCost = Double.MAX_VALUE
-
         while (pq.isNotEmpty()) {
             val cur = pq.poll() ?: break
-            val curKey = cur.nodeId to cur.transfers
+            val curKey = Triple(cur.nodeId, cur.transfers, cur.arrivedByTransfer)
             if (cur.costMinutes > (bestCost[curKey] ?: Double.MAX_VALUE)) continue
-            if (cur.costMinutes >= bestTotalCost) break
 
             val destWalkMeters = destDistById[cur.nodeId]
-            if (destWalkMeters != null && prevMap.containsKey(curKey)) {
+            if (destWalkMeters != null && prevMap.containsKey(curKey) && !cur.arrivedByTransfer) {
                 val destWalkMin = (destWalkMeters / AppConstants.Routing.WALKING_SPEED_MPS) / 60.0
-                val candidateTotal = cur.costMinutes + destWalkMin
-                if (candidateTotal < bestTotalCost) {
-                    bestTotalCost = candidateTotal
-                    bestGoalKey = curKey
+                val totalCost = cur.costMinutes + destWalkMin
+                reconstructPlan(graph, curKey, prevMap, originDistById, destDistById, totalCost)?.let { plan ->
+                    registerPlan(totalCost, plan)
                 }
             }
 
             val neighbors = graph.adjacency[cur.nodeId].orEmpty()
             for (edge in neighbors) {
+                if (edge.isTransfer && (!prevMap.containsKey(curKey) || cur.arrivedByTransfer)) continue
                 val nextTransfers = cur.transfers + if (edge.isTransfer) 1 else 0
                 if (nextTransfers > maxTransfers) continue
                 val nextCost = cur.costMinutes + edge.weightMinutes
-                val nextKey = edge.toId to nextTransfers
+                val nextKey = Triple(edge.toId, nextTransfers, edge.isTransfer)
                 if (nextCost < (bestCost[nextKey] ?: Double.MAX_VALUE)) {
                     bestCost[nextKey] = nextCost
-                    prevMap[nextKey] = PrevStep(cur.nodeId, cur.transfers, edge)
-                    pq.add(State(edge.toId, nextTransfers, nextCost))
+                    prevMap[nextKey] = PrevStep(cur.nodeId, cur.transfers, cur.arrivedByTransfer, edge)
+                    pq.add(State(edge.toId, nextTransfers, edge.isTransfer, nextCost))
                 }
             }
         }
 
-        val goalKey = bestGoalKey ?: return null
+        return plansBySignature.values
+            .map { it.second }
+            .sortedWith(
+                compareBy<ConnectionPlan>(
+                    { it.legs.size },
+                    { it.totalMinutes },
+                    { it.originWalkMeters + it.destinationWalkMeters }
+                )
+            )
+            .take(maxPlans)
+    }
+
+    private fun collectDirectBranchEdges(
+        graph: TransitNetworkGraph,
+        startNodeId: Int,
+        endNodeId: Int,
+        branchId: String
+    ): List<GraphEdge>? {
+        val collected = mutableListOf<GraphEdge>()
+        var cur = startNodeId
+        while (cur < endNodeId) {
+            val nextEdge = graph.adjacency[cur]
+                ?.firstOrNull { !it.isTransfer && graph.nodes[it.toId].branchId == branchId && it.toId > cur }
+                ?: return null
+            collected.add(nextEdge)
+            cur = nextEdge.toId
+        }
+        return if (cur == endNodeId && collected.isNotEmpty()) collected else null
+    }
+
+    private fun reconstructPlan(
+        graph: TransitNetworkGraph,
+        goalKey: Triple<Int, Int, Boolean>,
+        prevMap: Map<Triple<Int, Int, Boolean>, PrevStep>,
+        originDistById: Map<Int, Double>,
+        destDistById: Map<Int, Double>,
+        totalCostMinutes: Double
+    ): ConnectionPlan? {
         val pathEdges = mutableListOf<GraphEdge>()
-        var cursor: Pair<Int, Int>? = goalKey
+        var cursor: Triple<Int, Int, Boolean>? = goalKey
         while (cursor != null) {
             val step = prevMap[cursor] ?: break
             pathEdges.add(step.edge)
-            cursor = step.prevNodeId to step.prevTransfers
+            cursor = Triple(step.prevNodeId, step.prevTransfers, step.prevArrivedByTransfer)
         }
         pathEdges.reverse()
-        if (pathEdges.isEmpty()) return null
-
-        val busEdges = pathEdges.filter { !it.isTransfer }
-        if (busEdges.isEmpty()) return null
+        if (pathEdges.isEmpty() || pathEdges.none { !it.isTransfer }) return null
 
         val legs = mutableListOf<RouteLeg>()
         var currentRun = mutableListOf<GraphEdge>()
@@ -377,7 +473,7 @@ object TransitGraphRouter {
             transfersCount = (legs.size - 1).coerceAtLeast(0),
             originWalkMeters = originWalk,
             destinationWalkMeters = destWalk,
-            totalMinutes = bestTotalCost.roundToInt().coerceAtLeast(1),
+            totalMinutes = totalCostMinutes.roundToInt().coerceAtLeast(1),
             boardStop = firstBoardNode,
             alightStop = lastAlightNode
         )
@@ -411,6 +507,8 @@ object TransitGraphRouter {
     }
 
     private const val NODE_SAMPLE_SPACING_METERS = 200.0
+    private const val SPATIAL_GRID_CELL_DEGREES = 0.002
+    private const val MAX_CONNECTION_PLANS = 10
 
     private fun sampleBranchNodeIndices(points: List<RoutePoint>): List<Int> {
         if (points.size <= 2) return points.indices.toList()

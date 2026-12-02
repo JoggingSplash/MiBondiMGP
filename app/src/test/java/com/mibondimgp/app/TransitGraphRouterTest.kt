@@ -146,4 +146,56 @@ class TransitGraphRouterTest {
         )
         assertNull(tooFar)
     }
+
+    @Test
+    fun findAllConnections_returnsDirectFirstThenTransfersSortedByBusCount() {
+        val direct511 = RouteBranch(
+            id = "511_0",
+            name = "Costa",
+            colorHex = 0xFFFFB703,
+            points = listOf(
+                RoutePoint(-38.0000, -57.5500, "Inicio", isStop = true),
+                RoutePoint(-38.0050, -57.5480, "Plaza", isStop = true),
+                RoutePoint(-38.0200, -57.5620, "Destino Directo", isStop = true)
+            ),
+            stops = listOf(
+                RoutePoint(-38.0000, -57.5500, "Inicio", isStop = true),
+                RoutePoint(-38.0050, -57.5480, "Plaza", isStop = true),
+                RoutePoint(-38.0200, -57.5620, "Destino Directo", isStop = true)
+            )
+        )
+        val transfer543 = RouteBranch(
+            id = "543_0",
+            name = "Centro",
+            colorHex = 0xFF00B4D8,
+            points = listOf(
+                RoutePoint(-38.0053, -57.5481, "Plaza 543", isStop = true),
+                RoutePoint(-38.0201, -57.5621, "Destino 543", isStop = true)
+            ),
+            stops = listOf(
+                RoutePoint(-38.0053, -57.5481, "Plaza 543", isStop = true),
+                RoutePoint(-38.0201, -57.5621, "Destino 543", isStop = true)
+            )
+        )
+        val tracks = mapOf(
+            "511" to RouteTrack("511", "0", "511", direct511.points, direct511.stops, listOf(direct511)),
+            "543" to RouteTrack("543", "0", "543", transfer543.points, transfer543.stops, listOf(transfer543))
+        )
+        val graph = TransitGraphRouter.buildGraph(sampleLines, tracks)
+
+        val plans = TransitGraphRouter.findAllConnections(
+            graph = graph,
+            originLat = -38.0001,
+            originLon = -57.5501,
+            destLat = -38.0202,
+            destLon = -57.5622
+        )
+
+        assertTrue(plans.size >= 2)
+        assertEquals(1, plans.first().legs.size)
+        assertEquals("511", plans.first().legs.first().lineCode)
+        for (i in 1 until plans.size) {
+            assertTrue(plans[i - 1].legs.size <= plans[i].legs.size)
+        }
+    }
 }
