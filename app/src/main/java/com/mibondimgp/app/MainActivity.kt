@@ -172,6 +172,7 @@ private fun MiBondiRootScreen(viewModel: MiBondiViewModel) {
                 onSelectDestination = viewModel::setConnectionDestination,
                 onSelectPlan = viewModel::selectConnectionPlan,
                 onClearPoints = viewModel::clearConnectionPoints,
+                onOpenCloudflare = viewModel::openCloudflareDialog,
                 modifier = Modifier.padding(innerPadding)
             )
 

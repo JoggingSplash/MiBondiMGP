@@ -94,6 +94,7 @@ fun ConnectionScreen(
     onSelectDestination: (RoutePoint) -> Unit,
     onSelectPlan: (Int) -> Unit,
     onClearPoints: () -> Unit,
+    onOpenCloudflare: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var pickingOrigin by remember { mutableStateOf(true) }
@@ -247,7 +248,8 @@ fun ConnectionScreen(
 
         ConnectionResultCard(
             state = state,
-            onSelectPlan = onSelectPlan
+            onSelectPlan = onSelectPlan,
+            onOpenCloudflare = onOpenCloudflare
         )
     }
 }
@@ -255,7 +257,8 @@ fun ConnectionScreen(
 @Composable
 private fun ConnectionResultCard(
     state: MainUiState,
-    onSelectPlan: (Int) -> Unit
+    onSelectPlan: (Int) -> Unit,
+    onOpenCloudflare: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -376,6 +379,38 @@ private fun ConnectionResultCard(
                                 }
                             }
                         }
+                    }
+                }
+            }
+            state.cloudflareRequired && !state.demoMode && state.networkMstEdges.isEmpty() -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = AppConstants.Messages.CLOUDFLARE_TITLE,
+                        color = MgpColors.CoralAlert,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MgpColors.AtlanticCyan,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenCloudflare)
+                    ) {
+                        Text(
+                            text = AppConstants.Messages.CLOUDFLARE_ACTION_VALIDATE,
+                            color = MgpColors.DeepOcean,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
                     }
                 }
             }

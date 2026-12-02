@@ -695,17 +695,28 @@ class MiBondiViewModel(
             val missing = lines.filter { !cachedTracks.containsKey(it.code) }
             if (missing.isNotEmpty()) {
                 val gate = Semaphore(PREFETCH_CONCURRENCY)
+                var sawCloudflare = false
                 coroutineScope {
                     missing.map { line ->
                         async {
                             gate.withPermit {
-                                val res = repository.getRoute(line.code, subline, demoMode = false)
-                                if (res is ApiResult.Success && res.data.points.isNotEmpty()) {
-                                    cachedTracks[line.code] = res.data
+                                when (val res = repository.getRoute(line.code, subline, demoMode = false)) {
+                                    is ApiResult.Success -> {
+                                        if (res.data.points.isNotEmpty()) {
+                                            cachedTracks[line.code] = res.data
+                                        }
+                                    }
+                                    is ApiResult.CloudflareRequired -> {
+                                        sawCloudflare = true
+                                    }
+                                    is ApiResult.NetworkError -> Unit
                                 }
                             }
                         }
                     }.awaitAll()
+                }
+                if (sawCloudflare && cachedTracks.isEmpty()) {
+                    _uiState.update { it.copy(cloudflareRequired = true) }
                 }
             }
         }
