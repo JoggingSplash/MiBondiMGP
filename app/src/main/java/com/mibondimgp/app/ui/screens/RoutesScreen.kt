@@ -285,7 +285,7 @@ fun RoutesScreen(
                         shape = RoundedCornerShape(50),
                         color = MgpColors.OceanSurface.copy(alpha = 0.92f),
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
+                            .align(Alignment.BottomCenter)
                             .padding(12.dp)
                             .border(1.dp, MgpColors.BorderSubtle, RoundedCornerShape(50))
                     ) {

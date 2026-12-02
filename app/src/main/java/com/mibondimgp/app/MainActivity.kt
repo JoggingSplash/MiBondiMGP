@@ -33,7 +33,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.ui.components.CloudflareWebViewDialog
@@ -100,7 +102,15 @@ private fun MiBondiRootScreen(viewModel: MiBondiViewModel) {
                         selected = selected,
                         onClick = { currentSection = section },
                         icon = { Icon(section.icon, contentDescription = section.label) },
-                        label = { Text(section.label) },
+                        label = {
+                            Text(
+                                text = section.label,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MgpColors.DeepOcean,
                             selectedTextColor = MgpColors.AtlanticCyan,
