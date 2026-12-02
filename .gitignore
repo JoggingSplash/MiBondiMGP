@@ -1,0 +1,31 @@
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Android / Local SDK
+local.properties
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# IntelliJ IDEA / Android Studio
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# Signing & Keystores
+keystore.properties
+*.jks
+*.keystore
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+*.swp
+*~
