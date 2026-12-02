@@ -1,0 +1,520 @@
+package com.mibondimgp.app.ui.screens
+
+import android.annotation.SuppressLint
+import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
+import android.view.MotionEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.mibondimgp.app.core.AppConstants
+import com.mibondimgp.app.data.model.RoutePoint
+import com.mibondimgp.app.domain.routing.ConnectionPlan
+import com.mibondimgp.app.domain.routing.GraphEdge
+import com.mibondimgp.app.ui.theme.MgpColors
+import com.mibondimgp.app.ui.viewmodel.MainUiState
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
+import org.osmdroid.views.overlay.Polyline
+
+// Sección Conexión: selección de origen/destino en mapa, AGM Kruskal y ruta óptima con Dijkstra.
+@Composable
+fun ConnectionScreen(
+    state: MainUiState,
+    onEnsureNetworkReady: () -> Unit,
+    onSelectOrigin: (RoutePoint) -> Unit,
+    onSelectDestination: (RoutePoint) -> Unit,
+    onClearPoints: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var pickingOrigin by remember { mutableStateOf(true) }
+    var showMstBackbone by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onEnsureNetworkReady()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MgpColors.DeepOcean)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = AppConstants.Messages.PLANNER_TITLE,
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MgpColors.TextPrimary
+                )
+                Text(
+                    text = AppConstants.Messages.PLANNER_SUBTITLE,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MgpColors.TextSecondary
+                )
+            }
+            if (state.connectionOrigin != null || state.connectionDestination != null) {
+                IconButton(onClick = {
+                    pickingOrigin = true
+                    onClearPoints()
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = AppConstants.Messages.PLANNER_CLEAR,
+                        tint = MgpColors.TextSecondary
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PlannerModeChip(
+                label = AppConstants.Messages.PLANNER_PICK_ORIGIN,
+                selected = pickingOrigin,
+                accentColor = MgpColors.SeafoamGreen,
+                onClick = { pickingOrigin = true },
+                modifier = Modifier.weight(1f)
+            )
+            PlannerModeChip(
+                label = AppConstants.Messages.PLANNER_PICK_DESTINATION,
+                selected = !pickingOrigin,
+                accentColor = MgpColors.CoralAlert,
+                onClick = { pickingOrigin = false },
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showMstBackbone = !showMstBackbone }
+                    .border(
+                        width = if (showMstBackbone) 1.5.dp else 1.dp,
+                        color = if (showMstBackbone) MgpColors.AtlanticCyan else MgpColors.BorderSubtle,
+                        shape = RoundedCornerShape(14.dp)
+                    ),
+                color = if (showMstBackbone) MgpColors.AtlanticCyan.copy(alpha = 0.2f) else MgpColors.OceanCard
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Hub,
+                        contentDescription = null,
+                        tint = if (showMstBackbone) MgpColors.AtlanticCyan else MgpColors.TextSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = AppConstants.Messages.PLANNER_SHOW_MST,
+                        color = MgpColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MgpColors.OceanCard,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .border(1.dp, MgpColors.BorderSubtle, RoundedCornerShape(22.dp))
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ConnectionMap(
+                    origin = state.connectionOrigin,
+                    destination = state.connectionDestination,
+                    plan = state.connectionPlan,
+                    mstEdges = if (showMstBackbone) state.networkMstEdges else emptyList(),
+                    onMapTap = { pt ->
+                        if (pickingOrigin) {
+                            onSelectOrigin(pt)
+                            pickingOrigin = false
+                        } else {
+                            onSelectDestination(pt)
+                        }
+                    }
+                )
+
+                if (state.isBuildingNetworkGraph) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MgpColors.DeepOcean.copy(alpha = 0.9f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(12.dp)
+                            .border(1.dp, MgpColors.AtlanticCyan.copy(alpha = 0.6f), RoundedCornerShape(50))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = MgpColors.AtlanticCyan,
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text(
+                                text = AppConstants.Messages.PLANNER_LOADING,
+                                color = MgpColors.TextPrimary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        ConnectionResultCard(state = state)
+    }
+}
+
+@Composable
+private fun ConnectionResultCard(state: MainUiState) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MgpColors.OceanCard,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 210.dp)
+            .border(1.dp, MgpColors.BorderSubtle, RoundedCornerShape(20.dp))
+    ) {
+        val plan = state.connectionPlan
+        when {
+            plan != null -> {
+                LazyColumn(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "~${plan.totalMinutes} min · " + if (plan.transfersCount == 0) {
+                                    "Directo"
+                                } else {
+                                    "${plan.transfersCount} transbordo(s)"
+                                },
+                                color = MgpColors.SeafoamGreen,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "Caminata: ${plan.originWalkMeters + plan.destinationWalkMeters} m",
+                                color = MgpColors.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    items(plan.legs) { leg ->
+                        val legColor = Color(leg.colorHex)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MgpColors.OceanSurface)
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(legColor.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DirectionsBus,
+                                    contentDescription = null,
+                                    tint = legColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Línea ${leg.lineName} · ${leg.branchName}",
+                                    color = MgpColors.TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "Subí: ${leg.boardStopName} → Bajate: ${leg.alightStopName}",
+                                    color = MgpColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text(
+                                text = "${leg.estimatedMinutes} min",
+                                color = legColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+            state.connectionSearched && !state.isBuildingNetworkGraph -> {
+                Text(
+                    text = AppConstants.Messages.PLANNER_NO_CONNECTION,
+                    color = MgpColors.CoralAlert,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+            else -> {
+                Text(
+                    text = AppConstants.Messages.PLANNER_HINT,
+                    color = MgpColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlannerModeChip(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) accentColor else MgpColors.BorderSubtle,
+                shape = RoundedCornerShape(14.dp)
+            ),
+        color = if (selected) accentColor.copy(alpha = 0.2f) else MgpColors.OceanCard
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+            Text(
+                text = " $label",
+                color = MgpColors.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
+        }
+    }
+}
+
+@SuppressLint("ClickableViewAccessibility")
+@Composable
+private fun ConnectionMap(
+    origin: RoutePoint?,
+    destination: RoutePoint?,
+    plan: ConnectionPlan?,
+    mstEdges: List<GraphEdge>,
+    onMapTap: (RoutePoint) -> Unit
+) {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            MapView(context).apply {
+                setTileSource(TileSourceFactory.MAPNIK)
+                setMultiTouchControls(true)
+                minZoomLevel = 4.0
+                maxZoomLevel = 19.5
+                setOnTouchListener { view, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                            view.parent?.requestDisallowInterceptTouchEvent(true)
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            view.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    false
+                }
+                val mdpCenter = GeoPoint(
+                    AppConstants.Defaults.MDP_CENTER_LAT,
+                    AppConstants.Defaults.MDP_CENTER_LON
+                )
+                setExpectedCenter(mdpCenter)
+                controller.setZoom(AppConstants.Defaults.MAP_DEFAULT_ZOOM)
+                controller.setCenter(mdpCenter)
+                onResume()
+            }
+        },
+        update = { mapView ->
+            mapView.overlays.clear()
+
+            val tapReceiver = object : MapEventsReceiver {
+                override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                    if (p != null) {
+                        onMapTap(RoutePoint(p.latitude, p.longitude))
+                    }
+                    return true
+                }
+
+                override fun longPressHelper(p: GeoPoint?): Boolean = false
+            }
+            mapView.overlays.add(MapEventsOverlay(tapReceiver))
+
+            mstEdges.forEach { edge ->
+                if (edge.segmentPoints.size >= 2) {
+                    val mstLine = Polyline().apply {
+                        setPoints(edge.segmentPoints.map { GeoPoint(it.lat, it.lon) })
+                        outlinePaint.color = MgpColors.AtlanticCyan.copy(alpha = 0.35f).toArgb()
+                        outlinePaint.strokeWidth = 4f
+                    }
+                    mapView.overlays.add(mstLine)
+                }
+            }
+
+            plan?.legs?.forEach { leg ->
+                val geo = leg.segmentPoints.map { GeoPoint(it.lat, it.lon) }
+                if (geo.size >= 2) {
+                    val legLine = Polyline().apply {
+                        setPoints(geo)
+                        outlinePaint.color = Color(leg.colorHex).toArgb()
+                        outlinePaint.strokeWidth = 11f
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                    }
+                    mapView.overlays.add(legLine)
+                }
+            }
+
+            origin?.let { o ->
+                val oGeo = GeoPoint(o.lat, o.lon)
+                val radiusCircle = Polygon().apply {
+                    points = Polygon.pointsAsCircle(oGeo, AppConstants.Routing.MAX_WALK_RADIUS_METERS)
+                    fillPaint.color = MgpColors.SeafoamGreen.copy(alpha = 0.12f).toArgb()
+                    outlinePaint.color = MgpColors.SeafoamGreen.copy(alpha = 0.5f).toArgb()
+                    outlinePaint.strokeWidth = 2f
+                }
+                mapView.overlays.add(radiusCircle)
+                val marker = Marker(mapView).apply {
+                    position = oGeo
+                    title = "Origen"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setSize(32, 32)
+                        setColor(MgpColors.SeafoamGreen.toArgb())
+                        setStroke(5, MgpColors.DeepOcean.toArgb())
+                    }
+                }
+                mapView.overlays.add(marker)
+            }
+
+            destination?.let { d ->
+                val dGeo = GeoPoint(d.lat, d.lon)
+                val radiusCircle = Polygon().apply {
+                    points = Polygon.pointsAsCircle(dGeo, AppConstants.Routing.MAX_WALK_RADIUS_METERS)
+                    fillPaint.color = MgpColors.CoralAlert.copy(alpha = 0.12f).toArgb()
+                    outlinePaint.color = MgpColors.CoralAlert.copy(alpha = 0.5f).toArgb()
+                    outlinePaint.strokeWidth = 2f
+                }
+                mapView.overlays.add(radiusCircle)
+                val marker = Marker(mapView).apply {
+                    position = dGeo
+                    title = "Destino"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setSize(32, 32)
+                        setColor(MgpColors.CoralAlert.toArgb())
+                        setStroke(5, MgpColors.DeepOcean.toArgb())
+                    }
+                }
+                mapView.overlays.add(marker)
+            }
+
+            val zoomKey = "${origin?.lat}_${destination?.lat}_${plan?.totalMinutes}"
+            if (mapView.tag != zoomKey && origin != null && destination != null) {
+                mapView.tag = zoomKey
+                val allPoints = buildList {
+                    add(GeoPoint(origin.lat, origin.lon))
+                    add(GeoPoint(destination.lat, destination.lon))
+                    plan?.legs?.forEach { leg ->
+                        leg.segmentPoints.forEach { add(GeoPoint(it.lat, it.lon)) }
+                    }
+                }
+                if (allPoints.size >= 2) {
+                    val box = BoundingBox.fromGeoPoints(allPoints)
+                    mapView.post {
+                        if (mapView.width > 0 && mapView.height > 0) {
+                            mapView.zoomToBoundingBox(box, false, 72)
+                        }
+                    }
+                }
+            }
+
+            mapView.invalidate()
+        }
+    )
+}
