@@ -608,17 +608,51 @@ private fun ConnectionMap(
                     }
                 }
 
-                plan?.legs?.forEach { leg ->
+                plan?.legs?.forEachIndexed { legIndex, leg ->
                     val geo = leg.segmentPoints.map { GeoPoint(it.lat, it.lon) }
                     if (geo.size >= 2) {
-                        val legLine = Polyline().apply {
+                        val outline = Polyline().apply {
                             setPoints(geo)
-                            outlinePaint.color = Color(leg.colorHex).toArgb()
-                            outlinePaint.strokeWidth = 11f
+                            outlinePaint.color = MgpColors.DeepOcean.toArgb()
+                            outlinePaint.strokeWidth = 15f
                             outlinePaint.strokeCap = Paint.Cap.ROUND
                             outlinePaint.strokeJoin = Paint.Join.ROUND
                         }
+                        val legLine = Polyline().apply {
+                            setPoints(geo)
+                            outlinePaint.color = Color(leg.colorHex).toArgb()
+                            outlinePaint.strokeWidth = 10f
+                            outlinePaint.strokeCap = Paint.Cap.ROUND
+                            outlinePaint.strokeJoin = Paint.Join.ROUND
+                        }
+                        mapView.overlays.add(outline)
                         mapView.overlays.add(legLine)
+                    }
+                    if (legIndex < plan.legs.lastIndex && geo.isNotEmpty()) {
+                        val nextGeo = plan.legs[legIndex + 1].segmentPoints
+                        if (nextGeo.isNotEmpty()) {
+                            val alightPt = geo.last()
+                            val boardNextPt = GeoPoint(nextGeo.first().lat, nextGeo.first().lon)
+                            val walkLine = Polyline().apply {
+                                setPoints(listOf(alightPt, boardNextPt))
+                                outlinePaint.color = MgpColors.TransitGold.toArgb()
+                                outlinePaint.strokeWidth = 6f
+                                outlinePaint.strokeCap = Paint.Cap.ROUND
+                            }
+                            mapView.overlays.add(walkLine)
+                            val transferMarker = Marker(mapView).apply {
+                                position = alightPt
+                                title = "Transbordo · ${leg.alightStopName}"
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                icon = GradientDrawable().apply {
+                                    shape = GradientDrawable.OVAL
+                                    setSize(24, 24)
+                                    setColor(MgpColors.TransitGold.toArgb())
+                                    setStroke(4, MgpColors.DeepOcean.toArgb())
+                                }
+                            }
+                            mapView.overlays.add(transferMarker)
+                        }
                     }
                 }
 

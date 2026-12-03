@@ -138,7 +138,7 @@ object TransitGraphRouter {
                             lineName = lineName,
                             branchId = "${lineCode}_${branch.id}",
                             branchName = branch.name,
-                            colorHex = if (branch.colorHex != 0L) branch.colorHex else fallbackColor,
+                            colorHex = line?.colorHex ?: if (branch.colorHex != 0L) branch.colorHex else fallbackColor,
                             lat = pt.lat,
                             lon = pt.lon,
                             label = label
