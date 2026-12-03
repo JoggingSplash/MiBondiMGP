@@ -702,6 +702,8 @@ private fun computeLiveBusPositions(
         val label = buildString {
             append(arrival.unitId ?: "Unidad ${idx + 1}")
             append(" · ")
+            append(arrival.branchName ?: arrival.destination)
+            append(" · ")
             append(arrival.etaText)
         }
         if (arrival.lat != null && arrival.lon != null) {

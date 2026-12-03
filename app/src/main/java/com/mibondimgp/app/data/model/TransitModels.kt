@@ -36,6 +36,7 @@ data class ArrivalInfo(
     val lineCode: String,
     val lineName: String,
     val destination: String,
+    val branchName: String? = null,
     val etaText: String,
     val etaMinutes: Int?,
     val distanceMeters: Int? = null,

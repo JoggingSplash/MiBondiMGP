@@ -429,12 +429,8 @@ class MiBondiViewModel(
 
     fun selectBranch(branchId: String) {
         _uiState.update { it.copy(selectedBranchId = branchId) }
-        val branch = _uiState.value.routeTrack?.branches?.firstOrNull { it.id == branchId }
-        val firstStopLabel = branch?.stops?.firstOrNull()?.label
-        if (firstStopLabel != null && _uiState.value.demoMode) {
-            val stopId = _uiState.value.selectedStop?.id ?: _uiState.value.quickStopCode
-            fetchArrivals(stopId, _uiState.value.selectedLine.code)
-        }
+        val stopId = _uiState.value.selectedStop?.id ?: _uiState.value.quickStopCode
+        fetchArrivals(stopId, _uiState.value.selectedLine.code)
     }
 
     fun chooseStartupMode(useDemo: Boolean) {

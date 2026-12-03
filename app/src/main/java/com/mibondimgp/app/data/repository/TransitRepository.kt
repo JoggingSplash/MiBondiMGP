@@ -70,8 +70,76 @@ class TransitRepository(
         demoMode: Boolean,
         fallbackBranchName: String? = null
     ): ApiResult<List<ArrivalInfo>> {
-        if (demoMode) return ApiResult.Success(DemoTransitData.demoArrivals(lineCode, stopId), fromCache = true)
-        return apiClient.getArrivals(stopId, lineCode, fallbackBranchName)
+        val result = if (demoMode) {
+            ApiResult.Success(DemoTransitData.demoArrivals(lineCode, stopId), fromCache = true)
+        } else {
+            apiClient.getArrivals(stopId, lineCode, fallbackBranchName)
+        }
+        return if (result is ApiResult.Success) {
+            ApiResult.Success(
+                data = filterArrivalsByBranch(result.data, fallbackBranchName),
+                fromCache = result.fromCache
+            )
+        } else {
+            result
+        }
+    }
+
+    private fun filterArrivalsByBranch(
+        arrivals: List<ArrivalInfo>,
+        branchName: String?
+    ): List<ArrivalInfo> {
+        if (branchName.isNullOrBlank()) return arrivals
+        val selected = normalizeBranchName(branchName)
+        if (selected.isEmpty()) return arrivals
+
+        val selectedRamal = extractRamalCode(selected)
+        val matching = arrivals.filter { arrival ->
+            val candidate = normalizeBranchName(arrival.branchName ?: arrival.destination)
+            if (candidate.isEmpty()) return@filter false
+
+            val candidateRamal = extractRamalCode(candidate)
+            if (selectedRamal != null && candidateRamal != null) {
+                selectedRamal == candidateRamal
+            } else if (selectedRamal == null && candidateRamal == null) {
+                val selectedWords = selected.split(" ").filter { it.length >= 4 }.toSet()
+                val candidateWords = candidate.split(" ").filter { it.length >= 4 }.toSet()
+                selectedWords.intersect(candidateWords).isNotEmpty()
+            } else {
+                candidate.contains(selected) ||
+                    selected.contains(candidate) ||
+                    sharesSignificantWords(selected, candidate)
+            }
+        }
+
+        return matching.ifEmpty { arrivals }
+    }
+
+    private fun sharesSignificantWords(selected: String, candidate: String): Boolean {
+        val selectedWords = selected.split(" ").filter { it.length >= 4 }.toSet()
+        val candidateWords = candidate.split(" ").filter { it.length >= 4 }.toSet()
+        return selectedWords.intersect(candidateWords).isNotEmpty()
+    }
+
+    private fun normalizeBranchName(value: String): String {
+        return value.lowercase()
+            .replace(Regex("[áàäâ]"), "a")
+            .replace(Regex("[éèëê]"), "e")
+            .replace(Regex("[íìïî]"), "i")
+            .replace(Regex("[óòöô]"), "o")
+            .replace(Regex("[úùüû]"), "u")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+    }
+
+    private fun extractRamalCode(normalizedBranchName: String): String? {
+        val match = Regex("""(?:ramal|ramales|r)[\s]*([a-z0-9])""")
+            .find(normalizedBranchName)
+        if (match != null) return match.groupValues[1]
+
+        val standaloneLetter = Regex("""(?:^|\s)([a-z])(?:\s|$)""")
+            .find(normalizedBranchName)
+        return standaloneLetter?.groupValues?.get(1)
     }
 
     suspend fun getRoute(

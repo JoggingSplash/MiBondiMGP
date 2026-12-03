@@ -43,8 +43,24 @@ class MuniJsonParserTest {
         assertEquals(2, arrivals.size)
         assertEquals(0, arrivals[0].etaMinutes)
         assertEquals("Puerto", arrivals[0].destination)
+        assertEquals("Puerto", arrivals[0].branchName)
         assertEquals(7, arrivals[1].etaMinutes)
         assertEquals("19", arrivals[1].unitId)
+    }
+
+    @Test
+    fun parseArrivals_keepsBranchNameFromPayload() {
+        val raw = """
+            [
+              {"codigoLinea":"120","arribo":"7 min","DescripcionBandera":"Ramal B · Puerto","ramal":"Ramal B","interno":"19"}
+            ]
+        """.trimIndent()
+
+        val arrivals = MuniJsonParser.parseArrivals(raw, fallbackLineCode = "120")
+
+        assertEquals(1, arrivals.size)
+        assertEquals("Ramal B", arrivals[0].branchName)
+        assertEquals("Ramal B · Puerto", arrivals[0].destination)
     }
 
     @Test

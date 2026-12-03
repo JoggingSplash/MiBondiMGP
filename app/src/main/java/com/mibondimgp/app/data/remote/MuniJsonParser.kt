@@ -123,6 +123,15 @@ object MuniJsonParser {
                 "sentido",
                 "cabecera"
             ) ?: fallbackBranchName?.takeIf { it.isNotBlank() } ?: "Ramal $lineCode"
+            val branchName = obj.firstString(
+                "ramal",
+                "sublinea",
+                "codigoBandera",
+                "codRamal",
+                "idRamal",
+                "IdRecorrido",
+                "bandera"
+            )?.takeIf { it.isNotBlank() } ?: destination
             val unitId = obj.firstString("interno", "coche", "unidad", "idCoche")
             val etaMinutes = parseMinutesFromText(etaText)
             val distance = obj.firstDouble("distancia", "metros")?.toInt()
@@ -137,6 +146,7 @@ object MuniJsonParser {
                 lineCode = lineCode.trim(),
                 lineName = lineName.trim(),
                 destination = destination.trim(),
+                branchName = branchName.trim(),
                 etaText = etaText.trim(),
                 etaMinutes = etaMinutes,
                 distanceMeters = distance,
