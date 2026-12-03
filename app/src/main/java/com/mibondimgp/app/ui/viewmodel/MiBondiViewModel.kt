@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -81,6 +83,9 @@ class MiBondiViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private val cachedTracks = ConcurrentHashMap<String, RouteTrack>()
+    private val routeRequestLocks = ConcurrentHashMap<String, Mutex>()
+    private val routeFetchSemaphore = Semaphore(PREFETCH_CONCURRENCY)
+    private val networkGraphMutex = Mutex()
     private var cachedGraph: TransitNetworkGraph? = null
     private var cachedGraphKey: String = ""
     private var routeRequestGeneration = 0L
@@ -103,6 +108,11 @@ class MiBondiViewModel(
                 PrefsSnapshot(favorites, demoMode, hasChosenMode, session)
             }.collect { (favorites, demoMode, hasChosenMode, session) ->
                 val demoChanged = _uiState.value.demoMode != demoMode
+                if (demoChanged) {
+                    cachedTracks.clear()
+                    cachedGraph = null
+                    cachedGraphKey = ""
+                }
                 _uiState.update {
                     it.copy(
                         favorites = favorites,
@@ -141,31 +151,40 @@ class MiBondiViewModel(
             val line = _uiState.value.selectedLine
             selectLine(line)
             loadRoute(line.code, _uiState.value.selectedSubline)
-            prefetchRemainingRoutes(_uiState.value.lines, line.code, _uiState.value.selectedSubline, demoMode)
+            prefetchRemainingRoutes(_uiState.value.lines, line.code, demoMode)
         }
     }
 
     private fun prefetchRemainingRoutes(
         lines: List<BusLine>,
         activeLineCode: String,
-        subline: String,
         demoMode: Boolean
     ) {
         if (demoMode) return
         viewModelScope.launch {
-            val gate = Semaphore(PREFETCH_CONCURRENCY)
-                    coroutineScope {
-                        lines.filter { it.code != activeLineCode }.map { line ->
-                            async {
-                                gate.withPermit {
-                                    val res = repository.getRoute(line.code, subline, demoMode = false)
-                                    if (res is ApiResult.Success && res.data.points.isNotEmpty()) {
-                                        cachedTracks[line.code] = res.data
-                                    }
-                                }
-                            }
-                        }.awaitAll()
-                    }
+            coroutineScope {
+                lines.filter { it.code != activeLineCode }.map { line ->
+                    async { getOutboundRoute(line.code) }
+                }.awaitAll()
+            }
+        }
+    }
+
+    private suspend fun getOutboundRoute(lineCode: String): ApiResult<RouteTrack> {
+        val lock = routeRequestLocks.computeIfAbsent(lineCode) { Mutex() }
+        return lock.withLock {
+            cachedTracks[lineCode]?.let { return@withLock ApiResult.Success(it, fromCache = true) }
+            routeFetchSemaphore.withPermit {
+                val result = repository.getRoute(
+                    lineCode,
+                    AppConstants.Defaults.SUBLINE_OUTBOUND,
+                    demoMode = false
+                )
+                if (result is ApiResult.Success && result.data.points.isNotEmpty()) {
+                    cachedTracks[lineCode] = result.data
+                }
+                result
+            }
         }
     }
 
@@ -458,7 +477,12 @@ class MiBondiViewModel(
         }
         viewModelScope.launch {
             val demoMode = _uiState.value.demoMode
-            when (val res = repository.getRoute(lineCode, subline, demoMode)) {
+            val routeResult = if (!demoMode && subline == AppConstants.Defaults.SUBLINE_OUTBOUND) {
+                getOutboundRoute(lineCode)
+            } else {
+                repository.getRoute(lineCode, subline, demoMode)
+            }
+            when (val res = routeResult) {
                 is ApiResult.Success -> {
                     if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     val resolvedTrack = if (
@@ -466,7 +490,7 @@ class MiBondiViewModel(
                         subline == AppConstants.Defaults.SUBLINE_INBOUND &&
                         !demoMode
                     ) {
-                        val idaRes = repository.getRoute(lineCode, AppConstants.Defaults.SUBLINE_OUTBOUND, false)
+                        val idaRes = getOutboundRoute(lineCode)
                         if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                         if (idaRes is ApiResult.Success && idaRes.data.points.isNotEmpty()) {
                             val idaBranches = idaRes.data.branches
@@ -487,7 +511,10 @@ class MiBondiViewModel(
                         res.data
                     }
                     if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
-                    if (resolvedTrack.points.isNotEmpty()) {
+                    if (
+                        resolvedTrack.points.isNotEmpty() &&
+                        subline == AppConstants.Defaults.SUBLINE_OUTBOUND
+                    ) {
                         cachedTracks[lineCode] = resolvedTrack
                     }
                     _uiState.update {
@@ -695,61 +722,57 @@ class MiBondiViewModel(
         }
     }
 
-    private suspend fun getOrBuildNetworkGraph(): TransitNetworkGraph {
-        val state = _uiState.value
-        val lines = state.lines
-        val demoMode = state.demoMode
-        val subline = AppConstants.Defaults.SUBLINE_OUTBOUND
-        val targetKey = "${demoMode}_${lines.size}_${cachedTracks.size}"
-        val existing = cachedGraph
-        if (existing != null && cachedGraphKey == targetKey && cachedTracks.size >= lines.size) {
-            return existing
-        }
+    private suspend fun getOrBuildNetworkGraph(): TransitNetworkGraph =
+        networkGraphMutex.withLock {
+            val state = _uiState.value
+            val lines = state.lines
+            val demoMode = state.demoMode
+            val lineCodes = lines.map { it.code }.toSet()
+            val targetKey = networkGraphKey(demoMode, lines, cachedTracks.keys)
+            cachedGraph?.takeIf { cachedGraphKey == targetKey }?.let { return@withLock it }
 
-        _uiState.update { it.copy(isBuildingNetworkGraph = true) }
-        if (demoMode) {
-            for (line in lines) {
-                if (!cachedTracks.containsKey(line.code)) {
-                    cachedTracks[line.code] = DemoTransitData.demoRoute(line.code, subline)
+            _uiState.update { it.copy(isBuildingNetworkGraph = true) }
+            if (demoMode) {
+                for (line in lines) {
+                    cachedTracks.putIfAbsent(
+                        line.code,
+                        DemoTransitData.demoRoute(line.code, AppConstants.Defaults.SUBLINE_OUTBOUND)
+                    )
                 }
-            }
-        } else {
-            val missing = lines.filter { !cachedTracks.containsKey(it.code) }
-            if (missing.isNotEmpty()) {
-                val gate = Semaphore(PREFETCH_CONCURRENCY)
-                var sawCloudflare = false
-                coroutineScope {
+            } else {
+                val missing = lines.filter { !cachedTracks.containsKey(it.code) }
+                val routeResults = coroutineScope {
                     missing.map { line ->
-                        async {
-                            gate.withPermit {
-                                when (val res = repository.getRoute(line.code, subline, demoMode = false)) {
-                                    is ApiResult.Success -> {
-                                        if (res.data.points.isNotEmpty()) {
-                                            cachedTracks[line.code] = res.data
-                                        }
-                                    }
-                                    is ApiResult.CloudflareRequired -> {
-                                        sawCloudflare = true
-                                    }
-                                    is ApiResult.NetworkError -> Unit
-                                }
-                            }
-                        }
+                        async { getOutboundRoute(line.code) }
                     }.awaitAll()
                 }
-                if (sawCloudflare && cachedTracks.isEmpty()) {
+                if (
+                    routeResults.any { it is ApiResult.CloudflareRequired } &&
+                    cachedTracks.keys.none { it in lineCodes }
+                ) {
                     _uiState.update { it.copy(cloudflareRequired = true) }
                 }
             }
+
+            val snapshot = cachedTracks.filterKeys { it in lineCodes }
+            val built = withContext(Dispatchers.Default) {
+                TransitGraphRouter.buildGraph(lines, snapshot)
+            }
+            cachedGraph = built
+            cachedGraphKey = networkGraphKey(demoMode, lines, snapshot.keys)
+            built
         }
 
-        val snapshot = cachedTracks.toMap()
-        val built = withContext(Dispatchers.Default) {
-            TransitGraphRouter.buildGraph(lines, snapshot)
-        }
-        cachedGraph = built
-        cachedGraphKey = "${demoMode}_${lines.size}_${snapshot.size}"
-        return built
+    private fun networkGraphKey(
+        demoMode: Boolean,
+        lines: List<BusLine>,
+        cachedLineCodes: Collection<String>
+    ): String {
+        val lineCodes = lines.map { it.code }.sorted().joinToString(",")
+        val cachedCodes = cachedLineCodes.filter { cached -> lines.any { it.code == cached } }
+            .sorted()
+            .joinToString(",")
+        return "$demoMode|$lineCodes|$cachedCodes"
     }
 
     fun clearCookies() {

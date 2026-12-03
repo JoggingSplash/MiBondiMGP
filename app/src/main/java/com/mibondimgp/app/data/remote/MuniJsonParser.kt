@@ -43,6 +43,11 @@ object MuniJsonParser {
         }
     }
 
+    private fun isValidRouteCoordinate(lat: Double, lon: Double): Boolean {
+        return lat in AppConstants.Defaults.MAP_MIN_LAT..AppConstants.Defaults.MAP_MAX_LAT &&
+        lon in AppConstants.Defaults.MAP_MIN_LON..AppConstants.Defaults.MAP_MAX_LON
+    }
+
     fun parseStreets(raw: String): List<StreetOption> {
         return extractObjects(raw).mapNotNull { obj ->
             val code = obj.firstString("codCalle", "codigo", "id", "cod", "value") ?: return@mapNotNull null
@@ -207,19 +212,20 @@ object MuniJsonParser {
                 "codBandera",
                 "idBandera",
                 "codRamal",
-                "idRamal",
-                "AbreviaturaBanderaSMP"
-            ) ?: parsedDescCode
+                "idRamal"
+            ) ?: parsedDescCode ?: obj.firstString("AbreviaturaBanderaSMP")
             val rawBranch = branchLabel ?: branchCode
             val rawLat = obj.firstDouble("latitud", "lat", "y")
             val rawLon = obj.firstDouble("longitud", "lon", "lng", "x")
             if (rawLat != null && rawLon != null && rawLat != 0.0 && rawLon != 0.0) {
                 val (lat, lon) = if (rawLat < -50.0 && rawLon > -45.0) rawLon to rawLat else rawLat to rawLon
+                if (!isValidRouteCoordinate(lat, lon)) continue
                 val order = obj.firstDouble("orden", "secuencia", "nroOrden", "idOrden")?.toInt()
                 val baseLabel = rawBranch ?: lastRawBranch
                 val hasMonotonicOrder = (order != null && lastOrder != null && order >= lastOrder)
-                val majorJump = branchCode == null && !hasMonotonicOrder && (lastLat != null && lastLon != null &&
-                    (kotlin.math.abs(lat - lastLat) > 0.035 || kotlin.math.abs(lon - lastLon) > 0.035))
+                val majorJump = !hasMonotonicOrder && (lastLat != null && lastLon != null &&
+                    (kotlin.math.abs(lat - lastLat) > AppConstants.Routing.MAX_ROUTE_SEGMENT_JUMP_DEGREES ||
+                        kotlin.math.abs(lon - lastLon) > AppConstants.Routing.MAX_ROUTE_SEGMENT_JUMP_DEGREES))
                 val orderReset = (!(order == null || lastOrder == null || order >= lastOrder))
                 val codeChanged = (branchCode != null && lastBranchCode != null && branchCode != lastBranchCode)
                 if (majorJump || orderReset || codeChanged) {
@@ -344,7 +350,7 @@ object MuniJsonParser {
                     val rawLon = parts[1].trim().toDoubleOrNull()
                     if (rawLat != null && rawLon != null && rawLat != 0.0 && rawLon != 0.0) {
                         val (lat, lon) = if (rawLat < -50.0 && rawLon > -45.0) rawLon to rawLat else rawLat to rawLon
-                        RoutePoint(lat, lon)
+                        if (isValidRouteCoordinate(lat, lon)) RoutePoint(lat, lon) else null
                     } else {
                         null
                     }

@@ -2,6 +2,7 @@ package com.mibondimgp.app
 
 import com.mibondimgp.app.data.model.RouteTrack
 import com.mibondimgp.app.data.remote.MuniJsonParser
+import com.mibondimgp.app.core.AppConstants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -201,6 +202,31 @@ class MuniJsonParserTest {
     }
 
     @Test
+    fun parseRoute_splitsLargeJumpEvenWhenRouteIdIsPresentAndRejectsOutOfBoundsPoints() {
+        val raw = """
+            [
+              {"DescripcionBandera": "A STA ROSA", "IdRecorrido": "96", "latitud": -37.9700, "longitud": -57.5500},
+              {"DescripcionBandera": "A STA ROSA", "IdRecorrido": "96", "latitud": -37.9690, "longitud": -57.5500},
+              {"DescripcionBandera": "A STA ROSA", "IdRecorrido": "96", "latitud": -38.0200, "longitud": -57.5500},
+              {"DescripcionBandera": "A STA ROSA", "IdRecorrido": "96", "latitud": -39.5000, "longitud": -57.5500},
+              {"DescripcionBandera": "A STA ROSA", "IdRecorrido": "96", "latitud": -38.0210, "longitud": -57.5500}
+            ]
+        """.trimIndent()
+
+        val track = MuniJsonParser.parseRoute(raw, lineCode = "501", subline = "0")
+
+        assertEquals(2, track.branches.size)
+        assertEquals(2, track.branches[0].points.size)
+        assertEquals(2, track.branches[1].points.size)
+        assertTrue(track.branches.all { branch ->
+            branch.points.all { point ->
+                point.lat in AppConstants.Defaults.MAP_MIN_LAT..AppConstants.Defaults.MAP_MAX_LAT &&
+                    point.lon in AppConstants.Defaults.MAP_MIN_LON..AppConstants.Defaults.MAP_MAX_LON
+            }
+        })
+    }
+
+    @Test
     fun parseRoute_line501RealFixtureSeparatesBranchesAndStops() {
         val raw = javaClass.classLoader!!
             .getResourceAsStream("route_501_ida.json")!!
@@ -250,11 +276,11 @@ class MuniJsonParserTest {
             for (pt in branch.points) {
                 assertTrue(
                     "Lat ${pt.lat} out of Mar del Plata bounds in ${branch.name}",
-                    pt.lat in MDP_MIN_LAT..MDP_MAX_LAT
+                    pt.lat in AppConstants.Defaults.MAP_MIN_LAT..AppConstants.Defaults.MAP_MAX_LAT
                 )
                 assertTrue(
                     "Lon ${pt.lon} out of Mar del Plata bounds in ${branch.name}",
-                    pt.lon in MDP_MIN_LON..MDP_MAX_LON
+                    pt.lon in AppConstants.Defaults.MAP_MIN_LON..AppConstants.Defaults.MAP_MAX_LON
                 )
             }
 
@@ -298,9 +324,5 @@ class MuniJsonParserTest {
         private const val EARTH_RADIUS_METERS = 6_371_000.0
         private const val MAX_CONSECUTIVE_JUMP_METERS = 6_500.0
         private const val MAX_STOP_TO_ROUTE_METERS = 25.0
-        private const val MDP_MIN_LAT = -38.30
-        private const val MDP_MAX_LAT = -37.80
-        private const val MDP_MIN_LON = -57.95
-        private const val MDP_MAX_LON = -57.45
     }
 }

@@ -482,22 +482,14 @@ private fun OsmRouteMap(
 
             val geoPoints = activePoints.map { GeoPoint(it.lat, it.lon) }
             if (geoPoints.isNotEmpty()) {
-                val outerLine = Polyline().apply {
-                    setPoints(geoPoints)
-                    outlinePaint.color = activeColor.copy(alpha = 0.28f).toArgb()
-                    outlinePaint.strokeWidth = 14f
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = Paint.Join.ROUND
-                }
-                val innerLine = Polyline().apply {
+                val routeLine = Polyline().apply {
                     setPoints(geoPoints)
                     outlinePaint.color = activeColor.toArgb()
-                    outlinePaint.strokeWidth = 6f
+                    outlinePaint.strokeWidth = 5f
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
-                mapView.overlays.add(outerLine)
-                mapView.overlays.add(innerLine)
+                mapView.overlays.add(routeLine)
 
                 val arrowStep = (geoPoints.size / 8).coerceAtLeast(1)
                 var idx = arrowStep / 2

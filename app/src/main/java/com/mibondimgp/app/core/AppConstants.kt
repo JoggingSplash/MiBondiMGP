@@ -57,6 +57,10 @@ object AppConstants {
         const val MDP_CENTER_LAT = -38.0055 // gps
         const val MDP_CENTER_LON = -57.5426 // gps
         const val MAP_DEFAULT_ZOOM = 13.8
+        const val MAP_MIN_LAT = -38.30
+        const val MAP_MAX_LAT = -37.80
+        const val MAP_MIN_LON = -57.95
+        const val MAP_MAX_LON = -57.45
 
         const val DATASTORE_NAME = "mibondimgp_prefs"
         const val KEY_FAVORITES_JSON = "favorites_json"
@@ -93,6 +97,7 @@ object AppConstants {
         const val STOP_DWELL_MINUTES = 0.25
         const val TRANSFER_PENALTY_MINUTES = 10.0
         const val EARTH_RADIUS_METERS = 6_371_000.0
+        const val MAX_ROUTE_SEGMENT_JUMP_DEGREES = 0.035
     }
 
     object Messages {
