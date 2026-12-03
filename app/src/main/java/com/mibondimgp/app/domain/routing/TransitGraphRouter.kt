@@ -120,14 +120,15 @@ object TransitGraphRouter {
                 val rawPoints = branch.points.ifEmpty { branch.stops }
                 if (rawPoints.size < 2) continue
 
-                val sampledIndices = sampleBranchNodeIndices(rawPoints)
+                val densePoints = densifyBranchPoints(rawPoints)
+                val sampledIndices = sampleBranchNodeIndices(densePoints)
                 if (sampledIndices.size < 2) continue
 
                 val branchNodeIds = mutableListOf<Int>()
                 val pointIndices = mutableListOf<Int>()
 
                 sampledIndices.forEachIndexed { orderIdx, ptIdx ->
-                    val pt = rawPoints[ptIdx]
+                    val pt = densePoints[ptIdx]
                     val nodeId = nodes.size
                     val label = pt.label?.takeIf { it.isNotBlank() } ?: "Parada ${orderIdx + 1}"
                     nodes.add(
@@ -158,7 +159,7 @@ object TransitGraphRouter {
                     val startIdx = pointIndices[i]
                     val endIdx = pointIndices[i + 1]
                     val segment = if (endIdx >= startIdx) {
-                        rawPoints.subList(startIdx, (endIdx + 1).coerceAtMost(rawPoints.size))
+                        densePoints.subList(startIdx, (endIdx + 1).coerceAtMost(densePoints.size))
                     } else {
                         listOf(
                             RoutePoint(uNode.lat, uNode.lon),
@@ -509,6 +510,32 @@ object TransitGraphRouter {
     private const val NODE_SAMPLE_SPACING_METERS = 200.0
     private const val SPATIAL_GRID_CELL_DEGREES = 0.002
     private const val MAX_CONNECTION_PLANS = 10
+
+    private fun densifyBranchPoints(points: List<RoutePoint>): List<RoutePoint> {
+        if (points.size < 2) return points
+        val out = mutableListOf(points.first())
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            val segMeters = haversineMeters(prev.lat, prev.lon, curr.lat, curr.lon)
+            if (segMeters > NODE_SAMPLE_SPACING_METERS) {
+                val steps = (segMeters / NODE_SAMPLE_SPACING_METERS).toInt().coerceAtLeast(1)
+                for (step in 1 until steps) {
+                    val t = step.toDouble() / steps.toDouble()
+                    out.add(
+                        RoutePoint(
+                            lat = prev.lat + (curr.lat - prev.lat) * t,
+                            lon = prev.lon + (curr.lon - prev.lon) * t,
+                            label = null,
+                            isStop = false
+                        )
+                    )
+                }
+            }
+            out.add(curr)
+        }
+        return out
+    }
 
     private fun sampleBranchNodeIndices(points: List<RoutePoint>): List<Int> {
         if (points.size <= 2) return points.indices.toList()

@@ -198,4 +198,40 @@ class TransitGraphRouterTest {
             assertTrue(plans[i - 1].legs.size <= plans[i].legs.size)
         }
     }
+
+    @Test
+    fun findAllConnections_findsDirectBusAlongLongStraightSegment() {
+        val longBranch = RouteBranch(
+            id = "563_0",
+            name = "AL PUERTO X A",
+            colorHex = 0xFF00B4D8,
+            points = listOf(
+                RoutePoint(-37.9800, -57.5800, "Inicio", isStop = true),
+                RoutePoint(-38.0100, -57.5800, "Fin", isStop = true)
+            ),
+            stops = listOf(
+                RoutePoint(-37.9800, -57.5800, "Inicio", isStop = true),
+                RoutePoint(-38.0100, -57.5800, "Fin", isStop = true)
+            )
+        )
+        val tracks = mapOf(
+            "563" to RouteTrack("563", "0", "563", longBranch.points, longBranch.stops, listOf(longBranch))
+        )
+        val graph = TransitGraphRouter.buildGraph(
+            listOf(BusLine("563", "563", "12 de Octubre", 0xFF00B4D8)),
+            tracks
+        )
+
+        val plans = TransitGraphRouter.findAllConnections(
+            graph = graph,
+            originLat = -37.9900,
+            originLon = -57.5805,
+            destLat = -38.0020,
+            destLon = -57.5805
+        )
+
+        assertTrue(plans.isNotEmpty())
+        assertEquals(1, plans.first().legs.size)
+        assertEquals("563", plans.first().legs.first().lineCode)
+    }
 }
