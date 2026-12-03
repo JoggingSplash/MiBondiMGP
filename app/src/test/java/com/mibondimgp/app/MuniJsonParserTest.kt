@@ -1,6 +1,7 @@
 package com.mibondimgp.app
 
 import com.mibondimgp.app.data.model.RouteTrack
+import com.mibondimgp.app.data.repository.DemoRouteFixtureParser
 import com.mibondimgp.app.data.remote.MuniJsonParser
 import com.mibondimgp.app.core.AppConstants
 import org.junit.Assert.assertEquals
@@ -43,6 +44,66 @@ class MuniJsonParserTest {
     }
 
     @Test
+    fun parseStops_handlesMunicipalGroupedParadasPayload() {
+        val raw = """
+            {
+              "CodigoEstado": 0,
+              "MensajeEstado": "ok",
+              "paradas": {
+                "P11190": [
+                  {"Codigo":"15519","Identificador":"P11190","Descripcion":"P11190","AbreviaturaBandera":"A STA ROSA C","AbreviaturaAmpliadaBandera":"A STA ROSA C","LatitudParada":"-38.104322","LongitudParada":"-57.576428"},
+                  {"Codigo":"15519","Identificador":"P11190","Descripcion":"P11190","AbreviaturaBandera":"A STA ROSA","AbreviaturaAmpliadaBandera":"A STA ROSA","LatitudParada":"-38.104322","LongitudParada":"-57.576428"}
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val stops = MuniJsonParser.parseStops(raw)
+
+        assertEquals(2, stops.size)
+        assertEquals("P11190", stops[0].id)
+        assertEquals("A STA ROSA C", stops[0].flag)
+        assertEquals("A STA ROSA C por A STA ROSA C", stops[0].branchKey)
+        assertEquals("A STA ROSA", stops[1].flag)
+        assertEquals("A STA ROSA por A STA ROSA", stops[1].branchKey)
+        assertEquals(-38.104322, stops[0].lat!!, 0.000001)
+        assertEquals(-57.576428, stops[0].lon!!, 0.000001)
+    }
+
+    @Test
+    fun parseStopsBuildsMunicipalCompositeBranchKey() {
+        val raw = """
+            [{"Identificador":"P1","AbreviaturaBandera":"A","AbreviaturaAmpliadaBandera":"PUERTO"}]
+        """.trimIndent()
+
+        val stop = MuniJsonParser.parseStops(raw).single()
+
+        assertEquals("PUERTO", stop.flag)
+        assertEquals("PUERTO por A", stop.branchKey)
+    }
+
+    @Test
+    fun parseStopsDoesNotAppendAnOriginStartingWithHyphen() {
+        val raw = """
+            [{"Identificador":"P1","AbreviaturaBandera":"- CENTRO","AbreviaturaAmpliadaBandera":"PUERTO"}]
+        """.trimIndent()
+
+        val stop = MuniJsonParser.parseStops(raw).single()
+
+        assertEquals("PUERTO", stop.branchKey)
+    }
+
+    @Test
+    fun parseStops_keepsEveryStopVariantFromFullLineCapture() {
+        val stops = MuniJsonParser.parseStops(readFixture("stops_511_ida.json"))
+
+        assertEquals(1198, stops.size)
+        assertTrue(stops.all { it.lat != null && it.lon != null })
+        assertTrue(stops.any { it.flag.isNotBlank() })
+        assertTrue(stops.map { it.id }.distinct().size < stops.size)
+    }
+
+    @Test
     fun parseArrivals_handlesWrappedPayloadAndEtaMinutes() {
         val raw = """
             {
@@ -72,6 +133,17 @@ class MuniJsonParserTest {
         assertEquals(1, arrivals.size)
         assertEquals("Ramal B", arrivals[0].branchName)
         assertEquals("Ramal B · Puerto", arrivals[0].destination)
+    }
+
+    @Test
+    fun parseArrivals_doesNotAssignUnknownBusToSelectedBranch() {
+        val raw = """[{"codigoLinea":"120","arribo":"7 min"}]"""
+
+        val arrivals = MuniJsonParser.parseArrivals(raw, fallbackLineCode = "120")
+
+        assertEquals(1, arrivals.size)
+        assertEquals("Ramal 120", arrivals[0].destination)
+        assertEquals(null, arrivals[0].branchName)
     }
 
     @Test
@@ -243,7 +315,7 @@ class MuniJsonParserTest {
         val stopsRaw = readFixture("stops_501.json")
         val stops = MuniJsonParser.parseStops(stopsRaw)
         assertTrue(stops.isNotEmpty())
-        assertTrue(stops.any { s -> track.branches.any { b -> b.name.equals(s.flag, ignoreCase = true) } })
+        assertTrue(stops.any { s -> track.branches.any { b -> b.branchKey.equals(s.branchKey, ignoreCase = true) } })
     }
 
     @Test
@@ -259,6 +331,19 @@ class MuniJsonParserTest {
             assertTrue("$fixture should have at least $minBranches branches", track.branches.size >= minBranches)
             assertValidMgpTrack(track)
         }
+    }
+
+    @Test
+    fun demoRouteFixture563_parsesCapturedMunicipalPayload() {
+        val track = DemoRouteFixtureParser.parse(
+            readFixture("route_563_ida.json"),
+            lineCode = "563",
+            subline = "0"
+        )
+
+        assertTrue(track.branches.size >= 2)
+        assertTrue(track.branches.sumOf { it.points.size } >= 200)
+        assertValidMgpTrack(track)
     }
 
     private fun readFixture(name: String): String {

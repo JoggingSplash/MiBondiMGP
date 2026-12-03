@@ -78,6 +78,20 @@ class MuniApiClient(
         ) { MuniJsonParser.parseStops(it) }
     }
 
+    suspend fun getRouteStops(
+        lineCode: String,
+        subline: String = AppConstants.Defaults.SUBLINE_OUTBOUND
+    ): ApiResult<List<StopOption>> {
+        return executeAction(
+            action = AppConstants.Api.ACTION_ROUTE_STOPS,
+            params = mapOf(
+                AppConstants.Api.PARAM_LINE_CODE to lineCode,
+                AppConstants.Api.PARAM_IS_SUBLINE to subline
+            ),
+            cacheTtlMs = AppConstants.Api.STATIC_CACHE_MS
+        ) { MuniJsonParser.parseStops(it) }
+    }
+
     suspend fun getRoute(
         lineCode: String,
         subline: String = AppConstants.Defaults.SUBLINE_OUTBOUND
@@ -94,8 +108,7 @@ class MuniApiClient(
 
     suspend fun getArrivals(
         stopId: String,
-        lineCode: String,
-        fallbackBranchName: String? = null
+        lineCode: String
     ): ApiResult<List<ArrivalInfo>> {
         return executeAction(
             action = AppConstants.Api.ACTION_ARRIVALS,
@@ -104,7 +117,7 @@ class MuniApiClient(
                 AppConstants.Api.PARAM_ARRIVAL_LINE_CODE to lineCode
             ),
             cacheTtlMs = AppConstants.Api.ARRIVAL_CACHE_MS
-        ) { MuniJsonParser.parseArrivals(it, lineCode, fallbackBranchName) }
+        ) { MuniJsonParser.parseArrivals(it, lineCode) }
     }
 
     fun clearCache() {

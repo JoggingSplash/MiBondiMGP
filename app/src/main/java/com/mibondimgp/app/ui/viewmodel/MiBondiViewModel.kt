@@ -17,6 +17,7 @@ import com.mibondimgp.app.data.remote.SessionStatus
 import com.mibondimgp.app.data.repository.DemoTransitData
 import com.mibondimgp.app.data.repository.TransitRepository
 import com.mibondimgp.app.domain.routing.ConnectionPlan
+import com.mibondimgp.app.domain.routing.RouteStopMatcher
 import com.mibondimgp.app.domain.routing.GraphEdge
 import com.mibondimgp.app.domain.routing.TransitGraphRouter
 import com.mibondimgp.app.domain.routing.TransitNetworkGraph
@@ -46,6 +47,9 @@ data class MainUiState(
     val intersections: List<IntersectionOption> = emptyList(),
     val selectedIntersection: IntersectionOption? = null,
     val stops: List<StopOption> = emptyList(),
+    val routeStops: List<StopOption> = emptyList(),
+    val isLoadingRouteStops: Boolean = false,
+    val routeStopsError: String? = null,
     val streetStops: List<StopOption> = emptyList(),
     val selectedStop: StopOption? = null,
     val quickStopCode: String = AppConstants.Defaults.DEFAULT_STOP_CODE,
@@ -197,6 +201,9 @@ class MiBondiViewModel(
                 intersections = emptyList(),
                 selectedIntersection = null,
                 stops = emptyList(),
+                routeStops = emptyList(),
+                isLoadingRouteStops = true,
+                routeStopsError = null,
                 streetStops = emptyList(),
                 selectedStop = null,
                 arrivals = emptyList(),
@@ -207,6 +214,7 @@ class MiBondiViewModel(
             )
         }
         loadRoute(line.code, _uiState.value.selectedSubline)
+        loadRouteStops(line.code, _uiState.value.selectedSubline)
         viewModelScope.launch {
             when (val res = repository.getStreets(line.code, _uiState.value.demoMode)) {
                 is ApiResult.Success -> {
@@ -310,9 +318,9 @@ class MiBondiViewModel(
             ) {
                 is ApiResult.Success -> {
                     val firstStop = res.data.firstOrNull()
-                    val matchedBranchId = firstStop?.flag?.let { flag ->
+                    val matchedBranchId = firstStop?.branchKey?.let { branchKey ->
                         state.routeTrack?.branches?.firstOrNull {
-                            it.name.contains(flag, ignoreCase = true) || flag.contains(it.name, ignoreCase = true)
+                            RouteStopMatcher.matchesBranchKey(branchKey, it.branchKey)
                         }?.id
                     } ?: state.selectedBranchId
                     _uiState.update {
@@ -406,12 +414,8 @@ class MiBondiViewModel(
     private fun fetchArrivals(stopId: String, lineCode: String) {
         _uiState.update { it.copy(isLoadingArrivals = true, arrivalsError = null) }
         val state = _uiState.value
-        val activeBranchName = state.routeTrack?.branches
-            ?.firstOrNull { it.id == state.selectedBranchId }
-            ?.name
-            ?: state.selectedStop?.flag?.takeIf { it.isNotBlank() }
         viewModelScope.launch {
-            when (val res = repository.getArrivals(stopId, lineCode, state.demoMode, activeBranchName)) {
+            when (val res = repository.getArrivals(stopId, lineCode, state.demoMode)) {
                 is ApiResult.Success -> {
                     _uiState.update {
                         it.copy(
@@ -444,13 +448,82 @@ class MiBondiViewModel(
 
     fun selectSubline(subline: String) {
         _uiState.update { it.copy(selectedSubline = subline) }
-        loadRoute(_uiState.value.selectedLine.code, subline)
+        val lineCode = _uiState.value.selectedLine.code
+        loadRoute(lineCode, subline)
+        loadRouteStops(lineCode, subline)
     }
 
     fun selectBranch(branchId: String) {
         _uiState.update { it.copy(selectedBranchId = branchId) }
-        val stopId = _uiState.value.selectedStop?.id ?: _uiState.value.quickStopCode
-        fetchArrivals(stopId, _uiState.value.selectedLine.code)
+    }
+
+    private fun loadRouteStops(lineCode: String, subline: String) {
+        val demoMode = _uiState.value.demoMode
+        _uiState.update {
+            if (it.selectedLine.code == lineCode && it.selectedSubline == subline) {
+                it.copy(
+                    routeStops = emptyList(),
+                    isLoadingRouteStops = true,
+                    routeStopsError = null
+                )
+            } else {
+                it
+            }
+        }
+        viewModelScope.launch {
+            when (val res = repository.getRouteStops(lineCode, subline, demoMode)) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        if (
+                            it.selectedLine.code == lineCode &&
+                            it.selectedSubline == subline &&
+                            it.demoMode == demoMode
+                        ) {
+                            it.copy(
+                                routeStops = res.data,
+                                isLoadingRouteStops = false,
+                                routeStopsError = null
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+                is ApiResult.CloudflareRequired -> {
+                    _uiState.update {
+                        if (
+                            it.selectedLine.code == lineCode &&
+                            it.selectedSubline == subline &&
+                            it.demoMode == demoMode
+                        ) {
+                            it.copy(
+                                isLoadingRouteStops = false,
+                                routeStopsError = res.message,
+                                cloudflareRequired = true
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update {
+                        if (
+                            it.selectedLine.code == lineCode &&
+                            it.selectedSubline == subline &&
+                            it.demoMode == demoMode
+                        ) {
+                            it.copy(
+                                isLoadingRouteStops = false,
+                                routeStopsError = res.message
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun chooseStartupMode(useDemo: Boolean) {
@@ -592,6 +665,7 @@ class MiBondiViewModel(
         }
         fetchArrivals(fav.stopId, fav.lineCode)
         loadRoute(fav.lineCode, _uiState.value.selectedSubline)
+        loadRouteStops(fav.lineCode, _uiState.value.selectedSubline)
     }
 
     fun setDemoMode(enabled: Boolean) {

@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import com.mibondimgp.app.domain.routing.RouteStopMatcher
 import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.data.model.ArrivalInfo
 import com.mibondimgp.app.data.model.BusLine
@@ -260,14 +261,14 @@ fun ArrivalsScreen(
                             accentColor = lineColor,
                             onSelectIndex = onSelectIntersection
                         )
-                        val validStopFlags = state.stops.mapNotNull { s ->
-                            s.flag.takeIf { it.isNotBlank() }
+                        val validStopFlags = state.stops.mapNotNull { stop ->
+                            stop.branchKey.takeIf { it.isNotBlank() }
                         }.distinct()
                         val branches = state.routeTrack?.branches.orEmpty()
                         val allowedBranches = if (validStopFlags.isNotEmpty()) {
                             branches.filter { br ->
-                                validStopFlags.any { fl ->
-                                    br.name.contains(fl, ignoreCase = true) || fl.contains(br.name, ignoreCase = true)
+                                validStopFlags.any { key ->
+                                    RouteStopMatcher.matchesBranchKey(key, br.branchKey)
                                 }
                             }
                         } else {
@@ -283,9 +284,8 @@ fun ArrivalsScreen(
                                 onSelectIndex = { idx ->
                                     allowedBranches.getOrNull(idx)?.let { branch ->
                                         onSelectBranch(branch.id)
-                                        val matchingStopIdx = state.stops.indexOfFirst { st ->
-                                            st.flag.contains(branch.name, ignoreCase = true) ||
-                                                branch.name.contains(st.flag, ignoreCase = true)
+                                        val matchingStopIdx = state.stops.indexOfFirst { stop ->
+                                            RouteStopMatcher.matchesBranchKey(stop.branchKey, branch.branchKey)
                                         }
                                         if (matchingStopIdx >= 0) {
                                             onSelectStop(matchingStopIdx)

@@ -27,6 +27,7 @@ object AppConstants {
         const val ACTION_STREETS = "RecuperarCallesPrincipalPorLinea"
         const val ACTION_INTERSECTIONS = "RecuperarInterseccionPorLineaYCalle"
         const val ACTION_STOPS = "RecuperarParadasConBanderaPorLineaCalleEInterseccion"
+        const val ACTION_ROUTE_STOPS = "RecuperarParadasConBanderaYDestinoPorLinea"
         const val ACTION_ROUTE = "RecuperarRecorridoParaMapaAbrevYAmpliPorEntidadYLinea"
         const val ACTION_ARRIVALS = "RecuperarProximosArribosW"
 
@@ -129,6 +130,10 @@ object AppConstants {
         const val STOPS_MAP_TITLE = "Elegir parada en el mapa"
         const val STOPS_MAP_SELECT_BUTTON = "Seleccionar"
         const val STOPS_MAP_HINT = "Tocá una parada en el mapa"
+        const val STOPS_MAP_NO_MATCHING = "No hay paradas registradas sobre el trazado de este ramal."
+        const val STOPS_MAP_LOADING = "Cargando todas las paradas de la línea..."
+        const val STOPS_MAP_COUNT_FORMAT = "%d paradas disponibles para este ramal"
+        const val STOPS_MAP_ERROR_FORMAT = "No se pudieron cargar todas las paradas: %s"
         const val STOPS_CLOSE_MAP = "Cerrar"
 
         const val UPCOMING_ARRIVALS_TITLE = "Próximos Arribos"

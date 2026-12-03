@@ -64,6 +64,7 @@ import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.data.model.BusLine
 import com.mibondimgp.app.data.model.RouteBranch
 import com.mibondimgp.app.data.model.StopOption
+import com.mibondimgp.app.domain.routing.RouteStopMatcher
 import com.mibondimgp.app.ui.theme.MgpColors
 import com.mibondimgp.app.ui.viewmodel.MainUiState
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -89,13 +90,12 @@ fun StopsScreen(
 
     val branches = state.routeTrack?.branches.orEmpty()
     val activeBranch = branches.firstOrNull { it.id == state.selectedBranchId } ?: branches.firstOrNull()
-    val realStops = remember(state.streetStops, state.stops) {
-        (state.streetStops + state.stops).distinctBy { "${it.id}_${it.flag}" }
+    val realStops = remember(state.routeStops, state.streetStops, state.stops) {
+        (state.routeStops + state.streetStops + state.stops).distinctBy { "${it.id}_${it.flag}" }
     }
 
-    val branchStops = remember(realStops, activeBranch, state.selectedLine.code) {
+    val branchStops = remember(realStops, activeBranch) {
         buildBranchStops(
-            lineCode = state.selectedLine.code,
             selectedBranch = activeBranch,
             intersectionStops = realStops
         )
@@ -118,6 +118,8 @@ fun StopsScreen(
             selectedBranch = activeBranch,
             selectedSubline = state.selectedSubline,
             intersectionStops = realStops,
+            isLoadingStops = state.isLoadingRouteStops,
+            stopsError = state.routeStopsError,
             onSelectSubline = onSelectSubline,
             onSelectBranch = onSelectBranch,
             onDismiss = { showMapPicker = false },
@@ -337,6 +339,8 @@ private fun StopsMapPickerDialog(
     selectedBranch: RouteBranch?,
     selectedSubline: String,
     intersectionStops: List<StopOption>,
+    isLoadingStops: Boolean,
+    stopsError: String?,
     onSelectSubline: (String) -> Unit,
     onSelectBranch: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -346,7 +350,6 @@ private fun StopsMapPickerDialog(
     val routePoints = selectedBranch?.points.orEmpty()
     val mappableStops = remember(line.code, selectedSubline, selectedBranch, intersectionStops) {
         buildBranchStops(
-            lineCode = line.code,
             selectedBranch = selectedBranch,
             intersectionStops = intersectionStops
         ).filter { it.lat != null && it.lon != null && it.lat != 0.0 && it.lon != 0.0 }
@@ -479,7 +482,12 @@ private fun StopsMapPickerDialog(
                                     color = MgpColors.TextPrimary
                                 )
                                 Text(
-                                    text = AppConstants.Messages.STOPS_MAP_HINT,
+                                    text = when {
+                                        isLoadingStops -> AppConstants.Messages.STOPS_MAP_LOADING
+                                        stopsError != null -> AppConstants.Messages.STOPS_MAP_ERROR_FORMAT.format(stopsError)
+                                        mappableStops.isNotEmpty() -> AppConstants.Messages.STOPS_MAP_COUNT_FORMAT.format(mappableStops.size)
+                                        else -> AppConstants.Messages.STOPS_MAP_NO_MATCHING
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MgpColors.TextSecondary
                                 )
@@ -710,44 +718,8 @@ private fun StopsDirectionChip(
 }
 
 private fun buildBranchStops(
-    lineCode: String,
     selectedBranch: RouteBranch?,
     intersectionStops: List<StopOption>
 ): List<StopOption> {
-    val matchingInter = if (selectedBranch != null) {
-        intersectionStops.filter { st ->
-            st.flag.isBlank() ||
-                st.flag.contains(selectedBranch.name, ignoreCase = true) ||
-                selectedBranch.name.contains(st.flag, ignoreCase = true)
-        }
-    } else {
-        intersectionStops
-    }
-
-    val branchPoints = selectedBranch?.stops.orEmpty().ifEmpty { selectedBranch?.points.orEmpty() }
-    if (branchPoints.isEmpty()) {
-        return matchingInter.ifEmpty { intersectionStops }
-    }
-
-    val branchName = selectedBranch?.name.orEmpty()
-    val fromBranch = branchPoints.mapIndexed { idx, pt ->
-        val nearby = matchingInter.firstOrNull { st ->
-            st.lat != null && st.lon != null &&
-                kotlin.math.abs(st.lat - pt.lat) < 0.0015 &&
-                kotlin.math.abs(st.lon - pt.lon) < 0.0015
-        }
-        nearby ?: StopOption(
-            id = "P${lineCode}_${idx + 1}",
-            name = pt.label?.takeIf { it.isNotBlank() } ?: "Parada ${idx + 1}",
-            flag = branchName,
-            lat = pt.lat,
-            lon = pt.lon
-        )
-    }
-
-    val extras = matchingInter.filter { st ->
-        st.lat != null && st.lon != null && st.lat != 0.0 && st.lon != 0.0 &&
-            fromBranch.none { it.id == st.id && it.name == st.name }
-    }
-    return (fromBranch + extras).distinctBy { "${it.id}_${it.name}_${it.lat}_${it.lon}" }
+    return RouteStopMatcher.match(intersectionStops, selectedBranch)
 }
