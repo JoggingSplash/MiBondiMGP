@@ -80,7 +80,19 @@ object AppConstants {
         const val ARRIVALS = "Arribos"
         const val STOPS = "Paradas"
         const val ROUTES = "Recorridos"
+        const val CONNECTION = "Conexión"
         const val FAVORITES = "Favoritos"
+    }
+
+    object Routing {
+        const val MAX_WALK_RADIUS_METERS = 500.0
+        const val MAX_TRANSFER_DISTANCE_METERS = 200.0
+        const val MAX_TRANSFERS = 2
+        const val URBAN_BUS_SPEED_MPS = 5.5
+        const val WALKING_SPEED_MPS = 1.35
+        const val STOP_DWELL_MINUTES = 0.25
+        const val TRANSFER_PENALTY_MINUTES = 10.0
+        const val EARTH_RADIUS_METERS = 6_371_000.0
     }
 
     object Messages {
@@ -168,5 +180,15 @@ object AppConstants {
         const val ERROR_HTTP_TEMPLATE = "El servidor respondió HTTP %d"
         const val ERROR_NETWORK_PREFIX = "Error de conexión: "
         const val ERROR_UNKNOWN = "desconocido"
+
+        const val PLANNER_TITLE = "Conexión A → B"
+        const val PLANNER_SUBTITLE = "Tocá dos puntos en el mapa (radio 500 m)"
+        const val PLANNER_PICK_ORIGIN = "Elegir Origen"
+        const val PLANNER_PICK_DESTINATION = "Elegir Destino"
+        const val PLANNER_CLEAR = "Limpiar"
+        const val PLANNER_SHOW_MST = "Red AGM"
+        const val PLANNER_LOADING = "Calculando red de recorridos..."
+        const val PLANNER_HINT = "Tocá el mapa para marcar Origen y Destino."
+        const val PLANNER_NO_CONNECTION = "No hay colectivos que conecten esos puntos con ≤ 2 transbordos (radio 500 m)."
     }
 }

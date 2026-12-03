@@ -79,6 +79,9 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.time.Duration.Companion.milliseconds
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.drawable.toDrawable
 
 // Sección Recorridos: selector de línea, dropdown de ramales con trazado propio y mapa centrado en Mar del Plata.
 @Composable
@@ -88,7 +91,7 @@ fun RoutesScreen(
     onSelectSubline: (String) -> Unit,
     onSelectBranch: (String) -> Unit,
     onRefreshArrivals: () -> Unit = {},
-    modifier: Modifier = Modifier
+    @SuppressLint("ModifierParameter") modifier: Modifier = Modifier // :V como llora el IDE
 ) {
     val lineColor = Color(state.selectedLine.colorHex)
     val route = state.routeTrack
@@ -102,14 +105,14 @@ fun RoutesScreen(
     LaunchedEffect(state.arrivals, state.selectedLine.code) {
         elapsedSeconds = 0L
         while (true) {
-            delay(AppConstants.Defaults.ARRIVAL_TICK_MS)
+            delay(AppConstants.Defaults.ARRIVAL_TICK_MS.milliseconds)
             elapsedSeconds += 1L
         }
     }
 
     LaunchedEffect(state.selectedLine.code, state.selectedStop?.id, state.demoMode) {
         while (true) {
-            delay(LIVE_POLL_INTERVAL_MS)
+            delay(LIVE_POLL_INTERVAL_MS.milliseconds)
             onRefreshArrivals()
         }
     }
@@ -285,7 +288,7 @@ fun RoutesScreen(
                         shape = RoundedCornerShape(50),
                         color = MgpColors.OceanSurface.copy(alpha = 0.92f),
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
+                            .align(Alignment.BottomCenter)
                             .padding(12.dp)
                             .border(1.dp, MgpColors.BorderSubtle, RoundedCornerShape(50))
                     ) {
@@ -604,7 +607,7 @@ private fun createArrowDrawable(
     bearingDegrees: Float
 ): BitmapDrawable {
     val size = 36
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(size, size)
     val canvas = AndroidCanvas(bmp)
     canvas.save()
     canvas.rotate(bearingDegrees, size * 0.5f, size * 0.5f)
@@ -628,7 +631,7 @@ private fun createArrowDrawable(
     canvas.drawPath(path, strokePaint)
     canvas.drawPath(path, fillPaint)
     canvas.restore()
-    return BitmapDrawable(context.resources, bmp)
+    return bmp.toDrawable(context.resources)
 }
 
 private fun createBusMarkerDrawable(context: Context, accentArgb: Int): BitmapDrawable {
@@ -664,7 +667,7 @@ private fun createBusMarkerDrawable(context: Context, accentArgb: Int): BitmapDr
     canvas.drawCircle(36f, 33f, 2.5f, lightPaint)
     canvas.drawRoundRect(18f, 39f, 23f, 43f, 2f, 2f, lightPaint)
     canvas.drawRoundRect(33f, 39f, 38f, 43f, 2f, 2f, lightPaint)
-    return BitmapDrawable(context.resources, bmp)
+    return bmp.toDrawable(context.resources)
 }
 
 private fun computeBearingDegrees(from: GeoPoint, to: GeoPoint): Float {

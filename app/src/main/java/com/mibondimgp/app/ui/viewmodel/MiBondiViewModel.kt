@@ -9,12 +9,18 @@ import com.mibondimgp.app.data.model.ArrivalInfo
 import com.mibondimgp.app.data.model.BusLine
 import com.mibondimgp.app.data.model.FavoriteStop
 import com.mibondimgp.app.data.model.IntersectionOption
+import com.mibondimgp.app.data.model.RoutePoint
 import com.mibondimgp.app.data.model.RouteTrack
 import com.mibondimgp.app.data.model.StopOption
 import com.mibondimgp.app.data.model.StreetOption
 import com.mibondimgp.app.data.remote.SessionStatus
 import com.mibondimgp.app.data.repository.DemoTransitData
 import com.mibondimgp.app.data.repository.TransitRepository
+import com.mibondimgp.app.domain.routing.ConnectionPlan
+import com.mibondimgp.app.domain.routing.GraphEdge
+import com.mibondimgp.app.domain.routing.TransitGraphRouter
+import com.mibondimgp.app.domain.routing.TransitNetworkGraph
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -26,6 +32,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 // Estado principal de la UI
 data class MainUiState(
@@ -54,7 +62,15 @@ data class MainUiState(
     val showStartupModePrompt: Boolean = false,
     val sessionStatus: SessionStatus = SessionStatus.UNKNOWN,
     val cookieSummary: String = AppConstants.Messages.NO_COOKIES,
-    val showCloudflareDialog: Boolean = false
+    val showCloudflareDialog: Boolean = false,
+    val connectionOrigin: RoutePoint? = null,
+    val connectionDestination: RoutePoint? = null,
+    val connectionPlans: List<ConnectionPlan> = emptyList(),
+    val selectedConnectionIndex: Int = 0,
+    val connectionPlan: ConnectionPlan? = null,
+    val connectionSearched: Boolean = false,
+    val isBuildingNetworkGraph: Boolean = false,
+    val networkMstEdges: List<GraphEdge> = emptyList()
 )
 
 class MiBondiViewModel(
@@ -63,6 +79,10 @@ class MiBondiViewModel(
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    private val cachedTracks = ConcurrentHashMap<String, RouteTrack>()
+    private var cachedGraph: TransitNetworkGraph? = null
+    private var cachedGraphKey: String = ""
 
     private data class PrefsSnapshot(
         val favorites: List<FavoriteStop>,
@@ -133,15 +153,18 @@ class MiBondiViewModel(
         if (demoMode) return
         viewModelScope.launch {
             val gate = Semaphore(PREFETCH_CONCURRENCY)
-            coroutineScope {
-                lines.filter { it.code != activeLineCode }.map { line ->
-                    async {
-                        gate.withPermit {
-                            repository.getRoute(line.code, subline, demoMode = false)
-                        }
+                    coroutineScope {
+                        lines.filter { it.code != activeLineCode }.map { line ->
+                            async {
+                                gate.withPermit {
+                                    val res = repository.getRoute(line.code, subline, demoMode = false)
+                                    if (res is ApiResult.Success && res.data.points.isNotEmpty()) {
+                                        cachedTracks[line.code] = res.data
+                                    }
+                                }
+                            }
+                        }.awaitAll()
                     }
-                }.awaitAll()
-            }
         }
     }
 
@@ -456,6 +479,9 @@ class MiBondiViewModel(
                     } else {
                         res.data
                     }
+                    if (resolvedTrack.points.isNotEmpty()) {
+                        cachedTracks[lineCode] = resolvedTrack
+                    }
                     _uiState.update {
                         it.copy(
                             routeTrack = resolvedTrack,
@@ -553,6 +579,155 @@ class MiBondiViewModel(
 
     fun clearCache() {
         repository.clearCache()
+        cachedTracks.clear()
+        cachedGraph = null
+        cachedGraphKey = ""
+    }
+
+    fun setConnectionOrigin(point: RoutePoint) {
+        _uiState.update {
+            it.copy(
+                connectionOrigin = point,
+                connectionPlans = emptyList(),
+                selectedConnectionIndex = 0,
+                connectionPlan = null,
+                connectionSearched = false
+            )
+        }
+        if (_uiState.value.connectionDestination != null) {
+            computeConnection()
+        }
+    }
+
+    fun setConnectionDestination(point: RoutePoint) {
+        _uiState.update {
+            it.copy(
+                connectionDestination = point,
+                connectionPlans = emptyList(),
+                selectedConnectionIndex = 0,
+                connectionPlan = null,
+                connectionSearched = false
+            )
+        }
+        if (_uiState.value.connectionOrigin != null) {
+            computeConnection()
+        }
+    }
+
+    fun clearConnectionPoints() {
+        _uiState.update {
+            it.copy(
+                connectionOrigin = null,
+                connectionDestination = null,
+                connectionPlans = emptyList(),
+                selectedConnectionIndex = 0,
+                connectionPlan = null,
+                connectionSearched = false
+            )
+        }
+    }
+
+    fun selectConnectionPlan(index: Int) {
+        _uiState.update { state ->
+            val plan = state.connectionPlans.getOrNull(index) ?: return@update state
+            state.copy(
+                selectedConnectionIndex = index,
+                connectionPlan = plan
+            )
+        }
+    }
+
+    fun ensureNetworkGraphReady() {
+        if (cachedGraph != null && _uiState.value.networkMstEdges.isNotEmpty()) return
+        viewModelScope.launch {
+            val graph = getOrBuildNetworkGraph()
+            _uiState.update { it.copy(networkMstEdges = graph.mstEdges) }
+        }
+    }
+
+    private fun computeConnection() {
+        val origin = _uiState.value.connectionOrigin ?: return
+        val dest = _uiState.value.connectionDestination ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBuildingNetworkGraph = true) }
+            val graph = getOrBuildNetworkGraph()
+            val plans = withContext(Dispatchers.Default) {
+                TransitGraphRouter.findAllConnections(
+                    graph = graph,
+                    originLat = origin.lat,
+                    originLon = origin.lon,
+                    destLat = dest.lat,
+                    destLon = dest.lon
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    connectionPlans = plans,
+                    selectedConnectionIndex = 0,
+                    connectionPlan = plans.firstOrNull(),
+                    connectionSearched = true,
+                    isBuildingNetworkGraph = false,
+                    networkMstEdges = graph.mstEdges
+                )
+            }
+        }
+    }
+
+    private suspend fun getOrBuildNetworkGraph(): TransitNetworkGraph {
+        val state = _uiState.value
+        val lines = state.lines
+        val demoMode = state.demoMode
+        val subline = AppConstants.Defaults.SUBLINE_OUTBOUND
+        val targetKey = "${demoMode}_${lines.size}_${cachedTracks.size}"
+        val existing = cachedGraph
+        if (existing != null && cachedGraphKey == targetKey && cachedTracks.size >= lines.size) {
+            return existing
+        }
+
+        _uiState.update { it.copy(isBuildingNetworkGraph = true) }
+        if (demoMode) {
+            for (line in lines) {
+                if (!cachedTracks.containsKey(line.code)) {
+                    cachedTracks[line.code] = DemoTransitData.demoRoute(line.code, subline)
+                }
+            }
+        } else {
+            val missing = lines.filter { !cachedTracks.containsKey(it.code) }
+            if (missing.isNotEmpty()) {
+                val gate = Semaphore(PREFETCH_CONCURRENCY)
+                var sawCloudflare = false
+                coroutineScope {
+                    missing.map { line ->
+                        async {
+                            gate.withPermit {
+                                when (val res = repository.getRoute(line.code, subline, demoMode = false)) {
+                                    is ApiResult.Success -> {
+                                        if (res.data.points.isNotEmpty()) {
+                                            cachedTracks[line.code] = res.data
+                                        }
+                                    }
+                                    is ApiResult.CloudflareRequired -> {
+                                        sawCloudflare = true
+                                    }
+                                    is ApiResult.NetworkError -> Unit
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+                if (sawCloudflare && cachedTracks.isEmpty()) {
+                    _uiState.update { it.copy(cloudflareRequired = true) }
+                }
+            }
+        }
+
+        val snapshot = cachedTracks.toMap()
+        val built = withContext(Dispatchers.Default) {
+            TransitGraphRouter.buildGraph(lines, snapshot)
+        }
+        cachedGraph = built
+        cachedGraphKey = "${demoMode}_${lines.size}_${snapshot.size}"
+        return built
     }
 
     fun clearCookies() {

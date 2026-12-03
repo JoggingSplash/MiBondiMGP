@@ -207,10 +207,10 @@ object MuniJsonParser {
                 val (lat, lon) = if (rawLat < -50.0 && rawLon > -45.0) rawLon to rawLat else rawLat to rawLon
                 val order = obj.firstDouble("orden", "secuencia", "nroOrden", "idOrden")?.toInt()
                 val baseLabel = rawBranch ?: lastRawBranch
-                val hasMonotonicOrder = (order != null && lastOrder != null && order >= lastOrder!!)
+                val hasMonotonicOrder = (order != null && lastOrder != null && order >= lastOrder)
                 val majorJump = branchCode == null && !hasMonotonicOrder && (lastLat != null && lastLon != null &&
-                    (kotlin.math.abs(lat - lastLat!!) > 0.035 || kotlin.math.abs(lon - lastLon!!) > 0.035))
-                val orderReset = (order != null && lastOrder != null && order < lastOrder!!)
+                    (kotlin.math.abs(lat - lastLat) > 0.035 || kotlin.math.abs(lon - lastLon) > 0.035))
+                val orderReset = (!(order == null || lastOrder == null || order >= lastOrder))
                 val codeChanged = (branchCode != null && lastBranchCode != null && branchCode != lastBranchCode)
                 if (majorJump || orderReset || codeChanged) {
                     if (rawBranch == null || rawBranch == lastRawBranch) {

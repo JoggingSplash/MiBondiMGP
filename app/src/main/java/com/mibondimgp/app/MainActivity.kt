@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -32,11 +33,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.ui.components.CloudflareWebViewDialog
 import com.mibondimgp.app.ui.screens.ArrivalsScreen
+import com.mibondimgp.app.ui.screens.ConnectionScreen
 import com.mibondimgp.app.ui.screens.RoutesScreen
 import com.mibondimgp.app.ui.screens.StarScreen
 import com.mibondimgp.app.ui.screens.StopsScreen
@@ -49,6 +53,7 @@ enum class AppSection(val label: String, val icon: ImageVector) {
     ARRIBOS(AppConstants.Sections.ARRIVALS, Icons.Default.DirectionsBus),
     PARADAS(AppConstants.Sections.STOPS, Icons.Default.Place),
     RECORRIDOS(AppConstants.Sections.ROUTES, Icons.Default.AltRoute), //TODO: AltRoute es depreciado, AutoMirrored cambia values
+    CONEXION(AppConstants.Sections.CONNECTION, Icons.Default.Hub),
     FAVORITOS(AppConstants.Sections.FAVORITES, Icons.Default.Star)
 }
 
@@ -97,7 +102,15 @@ private fun MiBondiRootScreen(viewModel: MiBondiViewModel) {
                         selected = selected,
                         onClick = { currentSection = section },
                         icon = { Icon(section.icon, contentDescription = section.label) },
-                        label = { Text(section.label) },
+                        label = {
+                            Text(
+                                text = section.label,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MgpColors.DeepOcean,
                             selectedTextColor = MgpColors.AtlanticCyan,
@@ -149,6 +162,17 @@ private fun MiBondiRootScreen(viewModel: MiBondiViewModel) {
                 onSelectSubline = viewModel::selectSubline,
                 onSelectBranch = viewModel::selectBranch,
                 onRefreshArrivals = viewModel::refreshArrivals,
+                modifier = Modifier.padding(innerPadding)
+            )
+
+            AppSection.CONEXION -> ConnectionScreen(
+                state = state,
+                onEnsureNetworkReady = viewModel::ensureNetworkGraphReady,
+                onSelectOrigin = viewModel::setConnectionOrigin,
+                onSelectDestination = viewModel::setConnectionDestination,
+                onSelectPlan = viewModel::selectConnectionPlan,
+                onClearPoints = viewModel::clearConnectionPoints,
+                onOpenCloudflare = viewModel::openCloudflareDialog,
                 modifier = Modifier.padding(innerPadding)
             )
 

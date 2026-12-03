@@ -8,7 +8,9 @@ import com.mibondimgp.app.data.model.IntersectionOption
 import com.mibondimgp.app.data.model.RouteTrack
 import com.mibondimgp.app.data.model.StopOption
 import com.mibondimgp.app.data.model.StreetOption
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -140,7 +142,7 @@ class MuniApiClient(
             client.newCall(request).execute().use { response ->
                 val bodyText = response.body?.string().orEmpty()
                 val isBlocked = response.code in listOf(403, 429, 503) ||
-                    bodyText.contains(AppConstants.Api.CLOUDFLARE_CHALLENGE_MARKER)
+                        bodyText.contains(AppConstants.Api.CLOUDFLARE_CHALLENGE_MARKER)
                 if (isBlocked) {
                     val encodedBody = buildString {
                         append(URLEncoder.encode(AppConstants.Api.ACTION_PARAM, "UTF-8"))
@@ -176,6 +178,10 @@ class MuniApiClient(
                 sessionStore.markActive()
                 cache[cacheKey] = CacheEntry(now, bodyText)
                 ApiResult.Success(parser(bodyText), fromCache = false)
+            }
+        }.onFailure {
+            if (it is CancellationException) {
+                ensureActive()
             }
         }.getOrElse { ex ->
             sessionStore.markError()
