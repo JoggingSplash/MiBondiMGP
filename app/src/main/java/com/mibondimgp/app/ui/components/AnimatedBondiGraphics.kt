@@ -48,7 +48,7 @@ import kotlin.math.sin
 // Muestra un colectivo circulando (puede fallar)
 @Composable
 fun AnimatedBondiHero(
-    lineCode: String,
+    lineLabel: String,
     lineColor: Color,
     statusLabel: String,
     isDemoMode: Boolean,
@@ -258,7 +258,7 @@ fun AnimatedBondiHero(
                         )
                         StatusPill(text = AppConstants.Messages.DEMO_BADGE, color = MgpColors.TransitGold)
                     }
-                    StatusPill(text = "Línea $lineCode", color = lineColor)
+                    StatusPill(text = "Línea $lineLabel", color = lineColor)
                 }
             }
         }

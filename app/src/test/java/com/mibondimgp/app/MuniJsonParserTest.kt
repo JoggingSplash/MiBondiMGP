@@ -15,6 +15,16 @@ import kotlin.math.sqrt
 class MuniJsonParserTest {
 
     @Test
+    fun parseLines_keepsPublicLineNameSeparateFromApiIdentifier() {
+        val raw = readFixture("lines.json")
+
+        val line554 = MuniJsonParser.parseLines(raw).first { it.name == "554" }
+
+        assertEquals("116", line554.code)
+        assertEquals("554", line554.name)
+    }
+
+    @Test
     fun parseStreets_handlesStandardArray() {
         val raw = """
             [
@@ -136,6 +146,26 @@ class MuniJsonParserTest {
         assertEquals(1, vuelta.branches.size)
         assertEquals(2, vuelta.branches[0].points.size)
         assertEquals(-38.0067, vuelta.branches[0].points.first().lat, 0.0001)
+    }
+
+    @Test
+    fun parseRoute_keepsStopsForTheSelectedDirection() {
+        val raw = """
+            [
+              {"sentido":"Ida","AbreviaturaBanderaSMP":"PUERTO","Latitud":-38.0005,"Longitud":-57.5502,"IsPuntoPaso":true},
+              {"sentido":"Ida","AbreviaturaBanderaSMP":"PUERTO","Latitud":-38.0067,"Longitud":-57.5426,"IsPuntoPaso":true},
+              {"sentido":"Vuelta","AbreviaturaBanderaSMP":"PUERTO","Latitud":-38.0100,"Longitud":-57.5400,"IsPuntoPaso":true},
+              {"sentido":"Vuelta","AbreviaturaBanderaSMP":"PUERTO","Latitud":-38.0150,"Longitud":-57.5350,"IsPuntoPaso":true}
+            ]
+        """.trimIndent()
+
+        val outbound = MuniJsonParser.parseRoute(raw, lineCode = "120", subline = "0")
+        val inbound = MuniJsonParser.parseRoute(raw, lineCode = "120", subline = "1")
+
+        assertEquals(2, outbound.branches.single().stops.size)
+        assertEquals(-38.0005, outbound.branches.single().stops.first().lat, 0.0001)
+        assertEquals(2, inbound.branches.single().stops.size)
+        assertEquals(-38.0100, inbound.branches.single().stops.first().lat, 0.0001)
     }
 
     @Test

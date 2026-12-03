@@ -83,6 +83,7 @@ class MiBondiViewModel(
     private val cachedTracks = ConcurrentHashMap<String, RouteTrack>()
     private var cachedGraph: TransitNetworkGraph? = null
     private var cachedGraphKey: String = ""
+    private var routeRequestGeneration = 0L
 
     private data class PrefsSnapshot(
         val favorites: List<FavoriteStop>,
@@ -446,17 +447,27 @@ class MiBondiViewModel(
     }
 
     fun loadRoute(lineCode: String = _uiState.value.selectedLine.code, subline: String = _uiState.value.selectedSubline) {
-        _uiState.update { it.copy(isLoadingRoute = true, routeError = null) }
+        val requestGeneration = ++routeRequestGeneration
+        _uiState.update {
+            it.copy(
+                isLoadingRoute = true,
+                routeError = null,
+                routeTrack = null,
+                selectedBranchId = null
+            )
+        }
         viewModelScope.launch {
             val demoMode = _uiState.value.demoMode
             when (val res = repository.getRoute(lineCode, subline, demoMode)) {
                 is ApiResult.Success -> {
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     val resolvedTrack = if (
                         res.data.points.isEmpty() &&
                         subline == AppConstants.Defaults.SUBLINE_INBOUND &&
                         !demoMode
                     ) {
                         val idaRes = repository.getRoute(lineCode, AppConstants.Defaults.SUBLINE_OUTBOUND, false)
+                        if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                         if (idaRes is ApiResult.Success && idaRes.data.points.isNotEmpty()) {
                             val idaBranches = idaRes.data.branches
                             val vueltaBranches = idaBranches.map { br ->
@@ -475,6 +486,7 @@ class MiBondiViewModel(
                     } else {
                         res.data
                     }
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     if (resolvedTrack.points.isNotEmpty()) {
                         cachedTracks[lineCode] = resolvedTrack
                     }
@@ -488,6 +500,7 @@ class MiBondiViewModel(
                     }
                 }
                 is ApiResult.CloudflareRequired -> {
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     _uiState.update {
                         it.copy(
                             isLoadingRoute = false,
@@ -497,12 +510,25 @@ class MiBondiViewModel(
                     }
                 }
                 is ApiResult.NetworkError -> {
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     _uiState.update {
                         it.copy(isLoadingRoute = false, routeError = res.message)
                     }
                 }
+
             }
         }
+    }
+
+    private fun isCurrentRouteRequest(
+        requestGeneration: Long,
+        lineCode: String,
+        subline: String
+    ): Boolean {
+        val state = _uiState.value
+        return requestGeneration == routeRequestGeneration &&
+            state.selectedLine.code == lineCode &&
+            state.selectedSubline == subline
     }
 
     fun toggleCurrentStopFavorite() {

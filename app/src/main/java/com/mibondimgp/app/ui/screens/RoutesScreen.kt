@@ -100,6 +100,9 @@ fun RoutesScreen(
     val activeColor = activeBranch?.let { Color(it.colorHex) } ?: lineColor
     val activePoints = activeBranch?.points ?: route?.points.orEmpty()
     val activeStops = activeBranch?.stops ?: route?.stops.orEmpty()
+    val routeTitle = route?.let {
+        it.title.replaceFirst("Línea ${it.lineCode}", "Línea ${state.selectedLine.name}")
+    }
 
     var elapsedSeconds by remember(state.arrivals, state.selectedLine.code) { mutableLongStateOf(0L) }
     LaunchedEffect(state.arrivals, state.selectedLine.code) {
@@ -145,7 +148,7 @@ fun RoutesScreen(
                 color = MgpColors.TextPrimary
             )
             Text(
-                text = route?.title ?: AppConstants.Messages.ROUTES_SUBTITLE_FALLBACK,
+                text = routeTitle ?: AppConstants.Messages.ROUTES_SUBTITLE_FALLBACK,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MgpColors.TextSecondary
             )
@@ -482,14 +485,14 @@ private fun OsmRouteMap(
                 val outerLine = Polyline().apply {
                     setPoints(geoPoints)
                     outlinePaint.color = activeColor.copy(alpha = 0.28f).toArgb()
-                    outlinePaint.strokeWidth = 22f
+                    outlinePaint.strokeWidth = 14f
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 val innerLine = Polyline().apply {
                     setPoints(geoPoints)
                     outlinePaint.color = activeColor.toArgb()
-                    outlinePaint.strokeWidth = 10f
+                    outlinePaint.strokeWidth = 6f
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }

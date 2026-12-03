@@ -118,7 +118,7 @@ fun ArrivalsScreen(
     ) {
         item {
             AnimatedBondiHero(
-                lineCode = state.selectedLine.code,
+                lineLabel = state.selectedLine.name,
                 lineColor = lineColor,
                 statusLabel = state.selectedLine.company,
                 isDemoMode = state.demoMode,
@@ -365,7 +365,7 @@ fun ArrivalsScreen(
                         color = MgpColors.TextPrimary
                     )
                     Text(
-                        text = "Parada $currentStopId · Línea ${state.selectedLine.code}",
+                        text = "Parada $currentStopId · Línea ${state.selectedLine.name}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MgpColors.TextSecondary
                     )

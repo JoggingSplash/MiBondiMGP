@@ -186,7 +186,7 @@ object AppConstants {
         const val PLANNER_PICK_ORIGIN = "Elegir Origen"
         const val PLANNER_PICK_DESTINATION = "Elegir Destino"
         const val PLANNER_CLEAR = "Limpiar"
-        const val PLANNER_SHOW_MST = "Red AGM"
+        const val PLANNER_SHOW_MST = "Red" // AGM queda mal
         const val PLANNER_LOADING = "Calculando red de recorridos..."
         const val PLANNER_HINT = "Tocá el mapa para marcar Origen y Destino."
         const val PLANNER_NO_CONNECTION = "No hay colectivos que conecten esos puntos con ≤ 2 transbordos (radio 500 m)."

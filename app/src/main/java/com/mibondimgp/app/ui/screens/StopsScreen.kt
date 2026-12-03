@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -47,14 +49,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.RectangleShape
 import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.data.model.BusLine
 import com.mibondimgp.app.data.model.RouteBranch
@@ -339,7 +344,7 @@ private fun StopsMapPickerDialog(
 ) {
     val activeColor = selectedBranch?.let { Color(it.colorHex) } ?: Color(line.colorHex)
     val routePoints = selectedBranch?.points.orEmpty()
-    val mappableStops = remember(line.code, selectedBranch, intersectionStops) {
+    val mappableStops = remember(line.code, selectedSubline, selectedBranch, intersectionStops) {
         buildBranchStops(
             lineCode = line.code,
             selectedBranch = selectedBranch,
@@ -350,172 +355,176 @@ private fun StopsMapPickerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxSize(),
+            shape = RectangleShape,
             color = MgpColors.OceanSurface
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
+                    factory = { context ->
+                        MapView(context).apply {
+                            setTileSource(TileSourceFactory.MAPNIK)
+                            setMultiTouchControls(true)
+                            minZoomLevel = 4.0
+                            maxZoomLevel = 19.5
+                            setOnTouchListener { view, event ->
+                                when (event.actionMasked) {
+                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                                }
+                                false
+                            }
+                            val mdpCenter = GeoPoint(
+                                AppConstants.Defaults.MDP_CENTER_LAT,
+                                AppConstants.Defaults.MDP_CENTER_LON
+                            )
+                            setExpectedCenter(mdpCenter)
+                            controller.setZoom(13.5)
+                            controller.setCenter(mdpCenter)
+                            onResume()
+                        }
+                    },
+                    update = { mapView ->
+                        mapView.overlays.clear()
+
+                        val routeGeo = routePoints.map { GeoPoint(it.lat, it.lon) }
+                        if (routeGeo.isNotEmpty()) {
+                            val polyline = Polyline().apply {
+                                setPoints(routeGeo)
+                                outlinePaint.color = activeColor.copy(alpha = 0.7f).toArgb()
+                                outlinePaint.strokeWidth = 5f
+                            }
+                            mapView.overlays.add(polyline)
+                        }
+
+                        mappableStops.forEach { stop ->
+                            val isSelected = pickedStop?.id == stop.id && pickedStop?.name == stop.name
+                            val marker = Marker(mapView).apply {
+                                position = GeoPoint(stop.lat!!, stop.lon!!)
+                                title = stop.name
+                                snippet = stop.id
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                icon = GradientDrawable().apply {
+                                    shape = GradientDrawable.OVAL
+                                    setSize(if (isSelected) 40 else 28, if (isSelected) 40 else 28)
+                                    setColor(MgpColors.TransitGold.toArgb())
+                                    setStroke(
+                                        if (isSelected) 6 else 4,
+                                        if (isSelected) AndroidColor.WHITE else MgpColors.DeepOcean.toArgb()
+                                    )
+                                }
+                                setOnMarkerClickListener { _, _ ->
+                                    pickedStop = stop
+                                    true
+                                }
+                            }
+                            mapView.overlays.add(marker)
+                        }
+
+                        val key = "${line.code}_${selectedSubline}_${selectedBranch?.id}_${mappableStops.size}_${routeGeo.size}"
+                        if (mapView.tag != key) {
+                            mapView.tag = key
+                            val allGeo = mappableStops.map { GeoPoint(it.lat!!, it.lon!!) }
+                                .ifEmpty { routeGeo }
+                            if (allGeo.size >= 2) {
+                                val box = BoundingBox.fromGeoPoints(allGeo)
+                                mapView.post {
+                                    if (mapView.width > 0 && mapView.height > 0) {
+                                        mapView.zoomToBoundingBox(box, false, 64)
+                                    }
+                                }
+                            } else if (allGeo.size == 1) {
+                                mapView.controller.setZoom(15.0)
+                                mapView.controller.setCenter(allGeo.first())
+                            }
+                        }
+                        mapView.invalidate()
+                    }
+                )
+
+                Surface(
+                    color = MgpColors.OceanSurface.copy(alpha = 0.96f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .zIndex(1f)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${AppConstants.Messages.STOPS_MAP_TITLE} · ${line.name}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MgpColors.TextPrimary
-                        )
-                        Text(
-                            text = AppConstants.Messages.STOPS_MAP_HINT,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MgpColors.TextSecondary
-                        )
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text(AppConstants.Messages.STOPS_CLOSE_MAP, color = MgpColors.TextSecondary)
-                    }
-                }
-
-                if (branches.isNotEmpty()) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        StopsBranchSelector(
-                            branches = branches,
-                            selectedBranch = selectedBranch,
-                            accentColor = activeColor,
-                            onSelectBranch = onSelectBranch
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isOutbound = selectedSubline == AppConstants.Defaults.SUBLINE_OUTBOUND
-                    StopsDirectionChip(
-                        label = AppConstants.Messages.ROUTES_OUTBOUND_LABEL,
-                        selected = isOutbound,
-                        accentColor = activeColor,
-                        onClick = { onSelectSubline(AppConstants.Defaults.SUBLINE_OUTBOUND) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    StopsDirectionChip(
-                        label = AppConstants.Messages.ROUTES_INBOUND_LABEL,
-                        selected = !isOutbound,
-                        accentColor = activeColor,
-                        onClick = { onSelectSubline(AppConstants.Defaults.SUBLINE_INBOUND) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { context ->
-                            MapView(context).apply {
-                                setTileSource(TileSourceFactory.MAPNIK)
-                                setMultiTouchControls(true)
-                                minZoomLevel = 4.0
-                                maxZoomLevel = 19.5
-                                setOnTouchListener { view, event ->
-                                    when (event.actionMasked) {
-                                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                                            view.parent?.requestDisallowInterceptTouchEvent(true)
-                                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                                            view.parent?.requestDisallowInterceptTouchEvent(false)
-                                    }
-                                    false
-                                }
-                                val mdpCenter = GeoPoint(
-                                    AppConstants.Defaults.MDP_CENTER_LAT,
-                                    AppConstants.Defaults.MDP_CENTER_LON
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${AppConstants.Messages.STOPS_MAP_TITLE} · ${line.name}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MgpColors.TextPrimary
                                 )
-                                setExpectedCenter(mdpCenter)
-                                controller.setZoom(13.5)
-                                controller.setCenter(mdpCenter)
-                                onResume()
+                                Text(
+                                    text = AppConstants.Messages.STOPS_MAP_HINT,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MgpColors.TextSecondary
+                                )
                             }
-                        },
-                        update = { mapView ->
-                            mapView.overlays.clear()
-
-                            val routeGeo = routePoints.map { GeoPoint(it.lat, it.lon) }
-                            if (routeGeo.isNotEmpty()) {
-                                val polyline = Polyline().apply {
-                                    setPoints(routeGeo)
-                                    outlinePaint.color = activeColor.copy(alpha = 0.7f).toArgb()
-                                    outlinePaint.strokeWidth = 9f
-                                }
-                                mapView.overlays.add(polyline)
+                            TextButton(onClick = onDismiss) {
+                                Text(AppConstants.Messages.STOPS_CLOSE_MAP, color = MgpColors.TextSecondary)
                             }
-
-                            mappableStops.forEach { stop ->
-                                val isSelected = pickedStop?.id == stop.id && pickedStop?.name == stop.name
-                                val marker = Marker(mapView).apply {
-                                    position = GeoPoint(stop.lat!!, stop.lon!!)
-                                    title = stop.name
-                                    snippet = stop.id
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                    icon = GradientDrawable().apply {
-                                        shape = GradientDrawable.OVAL
-                                        setSize(if (isSelected) 40 else 28, if (isSelected) 40 else 28)
-                                        setColor(MgpColors.TransitGold.toArgb())
-                                        setStroke(
-                                            if (isSelected) 6 else 4,
-                                            if (isSelected) AndroidColor.WHITE else MgpColors.DeepOcean.toArgb()
-                                        )
-                                    }
-                                    setOnMarkerClickListener { _, _ ->
-                                        pickedStop = stop
-                                        true
-                                    }
-                                }
-                                mapView.overlays.add(marker)
-                            }
-
-                            val key = "${line.code}_${selectedBranch?.id}_${mappableStops.size}_${routeGeo.size}"
-                            if (mapView.tag != key) {
-                                mapView.tag = key
-                                val allGeo = mappableStops.map { GeoPoint(it.lat!!, it.lon!!) }
-                                    .ifEmpty { routeGeo }
-                                if (allGeo.size >= 2) {
-                                    val box = BoundingBox.fromGeoPoints(allGeo)
-                                    mapView.post {
-                                        if (mapView.width > 0 && mapView.height > 0) {
-                                            mapView.zoomToBoundingBox(box, false, 64)
-                                        }
-                                    }
-                                } else if (allGeo.size == 1) {
-                                    mapView.controller.setZoom(15.0)
-                                    mapView.controller.setCenter(allGeo.first())
-                                }
-                            }
-                            mapView.invalidate()
                         }
-                    )
+
+                        if (branches.isNotEmpty()) {
+                            StopsBranchSelector(
+                                branches = branches,
+                                selectedBranch = selectedBranch,
+                                accentColor = activeColor,
+                                onSelectBranch = onSelectBranch
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val isOutbound = selectedSubline == AppConstants.Defaults.SUBLINE_OUTBOUND
+                            StopsDirectionChip(
+                                label = AppConstants.Messages.ROUTES_OUTBOUND_LABEL,
+                                selected = isOutbound,
+                                accentColor = activeColor,
+                                onClick = { onSelectSubline(AppConstants.Defaults.SUBLINE_OUTBOUND) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            StopsDirectionChip(
+                                label = AppConstants.Messages.ROUTES_INBOUND_LABEL,
+                                selected = !isOutbound,
+                                accentColor = activeColor,
+                                onClick = { onSelectSubline(AppConstants.Defaults.SUBLINE_INBOUND) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
 
                 Surface(
-                    color = MgpColors.OceanCard,
-                    modifier = Modifier.fillMaxWidth()
+                    color = MgpColors.OceanCard.copy(alpha = 0.96f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .zIndex(1f)
                 ) {
                     Row(
                         modifier = Modifier
