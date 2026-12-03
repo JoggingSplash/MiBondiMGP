@@ -1,5 +1,6 @@
 package com.mibondimgp.app.ui.components
 
+import android.annotation.SuppressLint
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -52,7 +53,7 @@ fun AnimatedBondiHero(
     statusLabel: String,
     isDemoMode: Boolean,
     onConnectLive: () -> Unit = {},
-    modifier: Modifier = Modifier
+    @SuppressLint("ModifierParameter") modifier: Modifier = Modifier // como llora la IDE
 ) {
     val transition = rememberInfiniteTransition(label = "bondi_hero")
 

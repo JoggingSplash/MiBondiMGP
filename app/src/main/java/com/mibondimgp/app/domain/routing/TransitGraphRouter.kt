@@ -68,7 +68,29 @@ data class TransitNetworkGraph(
     val adjacency: Map<Int, List<GraphEdge>>,
     val mstEdges: List<GraphEdge>,
     val componentOfNode: IntArray
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (javaClass != other?.javaClass) return false
+
+        other as TransitNetworkGraph
+
+        if (nodes != other.nodes) return false
+        if (adjacency != other.adjacency) return false
+        if (mstEdges != other.mstEdges) return false
+        if (!componentOfNode.contentEquals(other.componentOfNode)) return false
+
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = nodes.hashCode()
+        result = 31 * result + adjacency.hashCode()
+        result = 31 * result + mstEdges.hashCode()
+        result = 31 * result + componentOfNode.contentHashCode()
+        return result
+    }
+}
 
 class DisjointSet(size: Int) {
     private val parent = IntArray(size) { it }
@@ -555,6 +577,7 @@ object TransitGraphRouter {
         return selected
     }
 
+    // ...
     private fun findClosestPointIndex(points: List<RoutePoint>, lat: Double, lon: Double): Int {
         if (points.isEmpty()) return 0
         var bestIdx = 0

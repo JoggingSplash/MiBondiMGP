@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
 
 // Ejecuta peticiones POST dentro del contexto Chromium del WebView para compartir
 // exactamente la misma sesión, cookies y huella TLS ante Cloudflare.
@@ -86,7 +87,7 @@ class MuniWebViewBridge(private val context: Context) {
             wv.evaluateJavascript(script, null)
         }
 
-        return withTimeoutOrNull(15_000L) {
+        return withTimeoutOrNull(15_000L.milliseconds) {
             deferred.await()
         }.also {
             pending.remove(requestId)
