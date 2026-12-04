@@ -303,7 +303,7 @@ object MuniJsonParser {
         val palette = AppConstants.Defaults.BRANCH_PALETTE
         val branches = groupedPoints.entries.mapIndexed { index, (name, pts) ->
             val rawStops = groupedStops[name].orEmpty()
-            val resolvedStops = if (rawStops.isNotEmpty()) rawStops else pts.filterIndexed { i, _ -> i % 2 == 0 }
+            val resolvedStops = rawStops
             val branchKey = groupedBranchKeys[name] ?: name
             RouteBranch(
                 id = "branch_$index",

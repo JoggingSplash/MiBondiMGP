@@ -67,6 +67,23 @@ class RouteStopMatcherTest {
     }
 
     @Test
+    fun matchReturnsStopsInRouteOrder() {
+        val branch = RouteBranch(
+            "ordered",
+            "A CAMET",
+            0,
+            listOf(RoutePoint(-38.0, -57.55), RoutePoint(-38.01, -57.55)),
+            emptyList()
+        )
+        val stops = listOf(
+            StopOption("last", "Última", "A CAMET", -38.009, -57.55),
+            StopOption("first", "Primera", "A CAMET", -38.001, -57.55)
+        )
+
+        assertEquals(listOf("first", "last"), RouteStopMatcher.match(stops, branch).map { it.id })
+    }
+
+    @Test
     fun matchReturnsNoStopsWhenBranchHasNoGeometry() {
         val branch = RouteBranch("empty", "Empty branch", 0, emptyList(), emptyList())
 

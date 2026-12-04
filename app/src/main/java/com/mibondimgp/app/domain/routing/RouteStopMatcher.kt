@@ -25,6 +25,7 @@ internal object RouteStopMatcher {
                     distanceToRoute(lat, lon, points) <= MAX_DISTANCE_METERS
             }
             .distinctBy { "${it.id}_${it.lat}_${it.lon}" }
+            .sortedBy { stop -> nearestRoutePointIndex(stop.lat!!, stop.lon!!, points) }
     }
 
     fun matchesBranchKey(stopKey: String, branchKey: String): Boolean {
@@ -51,6 +52,20 @@ internal object RouteStopMatcher {
         return points.zipWithNext().minOf { (start, end) ->
             distanceToSegment(lat, lon, start, end)
         }
+    }
+
+    private fun nearestRoutePointIndex(lat: Double, lon: Double, points: List<RoutePoint>): Int =
+        points.indices.minByOrNull { index ->
+            distanceMeters(lat, lon, points[index].lat, points[index].lon)
+        } ?: 0
+
+    private fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val latitudeRadians = Math.toRadians((lat1 + lat2) / 2.0)
+        val metersPerDegreeLongitude = METERS_PER_DEGREE_LATITUDE * cos(latitudeRadians)
+        return hypot(
+            (lon2 - lon1) * metersPerDegreeLongitude,
+            (lat2 - lat1) * METERS_PER_DEGREE_LATITUDE
+        )
     }
 
     private fun distanceToSegment(

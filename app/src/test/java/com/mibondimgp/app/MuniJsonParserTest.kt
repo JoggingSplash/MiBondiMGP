@@ -356,7 +356,7 @@ class MuniJsonParserTest {
     private fun assertValidMgpTrack(track: RouteTrack) {
         for (branch in track.branches) {
             assertTrue("Branch ${branch.name} should have points", branch.points.isNotEmpty())
-            assertTrue("Branch ${branch.name} should have stops", branch.stops.isNotEmpty())
+            assertTrue("Branch ${branch.name} should only contain marked stops", branch.stops.all { it.isStop })
 
             for (pt in branch.points) {
                 assertTrue(

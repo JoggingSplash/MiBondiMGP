@@ -62,8 +62,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.data.model.ArrivalInfo
 import com.mibondimgp.app.data.model.BusLine
+import com.mibondimgp.app.data.model.RouteBranch
 import com.mibondimgp.app.data.model.RoutePoint
 import com.mibondimgp.app.data.model.StopOption
+import com.mibondimgp.app.domain.routing.RouteStopMatcher
 import com.mibondimgp.app.ui.theme.MgpColors
 import com.mibondimgp.app.ui.viewmodel.MainUiState
 import kotlinx.coroutines.delay
@@ -88,7 +90,6 @@ import androidx.core.graphics.drawable.toDrawable
 fun RoutesScreen(
     state: MainUiState,
     onSelectLine: (BusLine) -> Unit,
-    onSelectSubline: (String) -> Unit,
     onSelectBranch: (String) -> Unit,
     onRefreshArrivals: () -> Unit = {},
     @SuppressLint("ModifierParameter") modifier: Modifier = Modifier // :V como llora el IDE
@@ -99,9 +100,21 @@ fun RoutesScreen(
     val activeBranch = branches.firstOrNull { it.id == state.selectedBranchId } ?: branches.firstOrNull()
     val activeColor = activeBranch?.let { Color(it.colorHex) } ?: lineColor
     val activePoints = activeBranch?.points ?: route?.points.orEmpty()
-    val activeStops = activeBranch?.stops ?: route?.stops.orEmpty()
+    val activeStops = if (state.routeStops.isNotEmpty()) {
+        RouteStopMatcher.match(state.routeStops, activeBranch).map { stop ->
+            RoutePoint(
+                lat = stop.lat!!,
+                lon = stop.lon!!,
+                label = stop.name,
+                isStop = true
+            )
+        }
+    } else {
+        activeBranch?.stops ?: route?.stops.orEmpty()
+    }
     val routeTitle = route?.let {
-        it.title.replaceFirst("Línea ${it.lineCode}", "Línea ${state.selectedLine.name}")
+        val branchCount = branches.size
+        "Línea ${state.selectedLine.name} · $branchCount ${if (branchCount == 1) "ramal" else "ramales"}"
     }
 
     var elapsedSeconds by remember(state.arrivals, state.selectedLine.code) { mutableLongStateOf(0L) }
@@ -180,34 +193,15 @@ fun RoutesScreen(
             }
         }
 
-        if (branches.size > 1) {
+        if (branches.isNotEmpty()) {
             BranchDropdown(
                 selectedName = activeBranch?.name ?: branches.first().name,
+                selectedDirection = activeBranch?.let { directionArrow(it.points) },
                 selectedColor = activeColor,
-                options = branches.map { it.name to Color(it.colorHex) },
+                options = branches,
                 onSelectIndex = { idx ->
                     branches.getOrNull(idx)?.let { onSelectBranch(it.id) }
                 }
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SublineChip(
-                label = AppConstants.Messages.ROUTES_OUTBOUND_LABEL,
-                selected = state.selectedSubline == AppConstants.Defaults.SUBLINE_OUTBOUND,
-                accentColor = activeColor,
-                onClick = { onSelectSubline(AppConstants.Defaults.SUBLINE_OUTBOUND) },
-                modifier = Modifier.weight(1f)
-            )
-            SublineChip(
-                label = AppConstants.Messages.ROUTES_INBOUND_LABEL,
-                selected = state.selectedSubline == AppConstants.Defaults.SUBLINE_INBOUND,
-                accentColor = activeColor,
-                onClick = { onSelectSubline(AppConstants.Defaults.SUBLINE_INBOUND) },
-                modifier = Modifier.weight(1f)
             )
         }
 
@@ -311,8 +305,9 @@ fun RoutesScreen(
 @Composable
 private fun BranchDropdown(
     selectedName: String,
+    selectedDirection: String?,
     selectedColor: Color,
-    options: List<Pair<String, Color>>,
+    options: List<RouteBranch>,
     onSelectIndex: (Int) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -336,12 +331,14 @@ private fun BranchDropdown(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(selectedColor)
-                    )
+                    selectedDirection?.let { direction ->
+                        Text(
+                            text = direction,
+                            color = selectedColor,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     Column {
                         Text(
                             text = AppConstants.Messages.BRANCH_LABEL,
@@ -369,20 +366,23 @@ private fun BranchDropdown(
             onDismissRequest = { expanded = false },
             modifier = Modifier.background(MgpColors.OceanElevated)
         ) {
-            options.forEachIndexed { idx, (name, color) ->
+            options.forEachIndexed { idx, branch ->
+                val color = Color(branch.colorHex)
                 DropdownMenuItem(
                     text = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                            )
-                            Text(name, color = MgpColors.TextPrimary)
+                            directionArrow(branch.points)?.let { direction ->
+                                Text(
+                                    text = direction,
+                                    color = color,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(branch.name, color = MgpColors.TextPrimary)
                         }
                     },
                     onClick = {
@@ -395,37 +395,17 @@ private fun BranchDropdown(
     }
 }
 
-@Composable
-private fun SublineChip(
-    label: String,
-    selected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) accentColor else MgpColors.BorderSubtle,
-                shape = RoundedCornerShape(16.dp)
-            ),
-        color = if (selected) accentColor.copy(alpha = 0.2f) else MgpColors.OceanCard
-    ) {
-        Box(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                color = MgpColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
-            )
-        }
-    }
+private fun directionArrow(points: List<RoutePoint>): String? {
+    val first = points.firstOrNull() ?: return null
+    val next = points.drop(1).firstOrNull { point ->
+        abs(point.lat - first.lat) > 0.000001 || abs(point.lon - first.lon) > 0.000001
+    } ?: return null
+    val bearing = computeBearingDegrees(
+        GeoPoint(first.lat, first.lon),
+        GeoPoint(next.lat, next.lon)
+    )
+    val arrows = listOf("↑", "↗", "→", "↘", "↓", "↙", "←", "↖")
+    return arrows[(floor((bearing + 22.5) / 45.0).toInt()) % arrows.size]
 }
 
 @SuppressLint("ClickableViewAccessibility")
