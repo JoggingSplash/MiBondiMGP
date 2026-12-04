@@ -28,7 +28,8 @@ data class StopOption(
     val name: String,
     val flag: String,
     val lat: Double? = null,
-    val lon: Double? = null
+    val lon: Double? = null,
+    val branchKey: String = flag
 )
 
 // Próximo arribo en tiempo real (o simulado en modo demo).
@@ -36,6 +37,7 @@ data class ArrivalInfo(
     val lineCode: String,
     val lineName: String,
     val destination: String,
+    val branchName: String? = null,
     val etaText: String,
     val etaMinutes: Int?,
     val distanceMeters: Int? = null,
@@ -58,7 +60,8 @@ data class RouteBranch(
     val name: String,
     val colorHex: Long,
     val points: List<RoutePoint>,
-    val stops: List<RoutePoint>
+    val stops: List<RoutePoint>,
+    val branchKey: String = name
 )
 
 // Trazado completo de un recorrido (ida o vuelta), incluyendo sus ramales.

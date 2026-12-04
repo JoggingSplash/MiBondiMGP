@@ -142,15 +142,14 @@ object TransitGraphRouter {
                 val rawPoints = branch.points.ifEmpty { branch.stops }
                 if (rawPoints.size < 2) continue
 
-                val densePoints = densifyBranchPoints(rawPoints)
-                val sampledIndices = sampleBranchNodeIndices(densePoints)
-                if (sampledIndices.size < 2) continue
+                val pathPoints = densifyBranchPoints(rawPoints)
+                val pointIndices = sampleBranchNodeIndices(pathPoints)
+                val nodePoints = pointIndices.map { pathPoints[it] }
+                if (nodePoints.size < 2) continue
 
                 val branchNodeIds = mutableListOf<Int>()
-                val pointIndices = mutableListOf<Int>()
 
-                sampledIndices.forEachIndexed { orderIdx, ptIdx ->
-                    val pt = densePoints[ptIdx]
+                nodePoints.forEachIndexed { orderIdx, pt ->
                     val nodeId = nodes.size
                     val label = pt.label?.takeIf { it.isNotBlank() } ?: "Parada ${orderIdx + 1}"
                     nodes.add(
@@ -167,7 +166,6 @@ object TransitGraphRouter {
                         )
                     )
                     branchNodeIds.add(nodeId)
-                    pointIndices.add(ptIdx)
                 }
 
                 for (i in 0 until branchNodeIds.size - 1) {
@@ -175,19 +173,19 @@ object TransitGraphRouter {
                     val v = branchNodeIds[i + 1]
                     val uNode = nodes[u]
                     val vNode = nodes[v]
-                    val dist = haversineMeters(uNode.lat, uNode.lon, vNode.lat, vNode.lon)
-                    val travelMinutes = (dist / AppConstants.Routing.URBAN_BUS_SPEED_MPS) / 60.0 +
-                        AppConstants.Routing.STOP_DWELL_MINUTES
                     val startIdx = pointIndices[i]
                     val endIdx = pointIndices[i + 1]
                     val segment = if (endIdx >= startIdx) {
-                        densePoints.subList(startIdx, (endIdx + 1).coerceAtMost(densePoints.size))
+                        pathPoints.subList(startIdx, (endIdx + 1).coerceAtMost(pathPoints.size))
                     } else {
                         listOf(
                             RoutePoint(uNode.lat, uNode.lon),
                             RoutePoint(vNode.lat, vNode.lon)
                         )
                     }
+                    val dist = pathDistanceMeters(segment)
+                    val travelMinutes = (dist / AppConstants.Routing.URBAN_BUS_SPEED_MPS) / 60.0 +
+                        AppConstants.Routing.STOP_DWELL_MINUTES
                     val edge = GraphEdge(
                         fromId = u,
                         toId = v,
@@ -220,7 +218,7 @@ object TransitGraphRouter {
                 for (dy in -1..1) {
                     val candidates = spatialGrid[cx + dx to cy + dy] ?: continue
                     for (v in candidates) {
-                        if (u.id == v.id || u.branchId == v.branchId) continue
+                        if (u.id >= v.id || u.branchId == v.branchId) continue
                         val dist = haversineMeters(u.lat, u.lon, v.lat, v.lon)
                         if (dist <= AppConstants.Routing.MAX_TRANSFER_DISTANCE_METERS) {
                             val walkMin = (dist / AppConstants.Routing.WALKING_SPEED_MPS) / 60.0
@@ -240,6 +238,17 @@ object TransitGraphRouter {
                                 )
                             )
                             adjacency.getOrPut(u.id) { mutableListOf() }.add(edge)
+                            adjacency.getOrPut(v.id) { mutableListOf() }.add(
+                                edge.copy(
+                                    fromId = v.id,
+                                    toId = u.id,
+                                    lineCode = u.lineCode,
+                                    lineName = u.lineName,
+                                    branchName = u.branchName,
+                                    colorHex = u.colorHex,
+                                    segmentPoints = edge.segmentPoints.reversed()
+                                )
+                            )
                             allEdges.add(edge)
                         }
                     }
@@ -249,8 +258,8 @@ object TransitGraphRouter {
 
         val ds = DisjointSet(nodes.size)
         val mstEdges = mutableListOf<GraphEdge>()
-        val sortedEdges = allEdges.sortedBy { it.weightMinutes }
-        for (edge in sortedEdges) {
+        allEdges.sortBy { it.weightMinutes }
+        for (edge in allEdges) {
             if (ds.union(edge.fromId, edge.toId)) {
                 mstEdges.add(edge)
             }
@@ -529,9 +538,19 @@ object TransitGraphRouter {
         )
     }
 
-    private const val NODE_SAMPLE_SPACING_METERS = 200.0
+    private const val NODE_SAMPLE_SPACING_METERS = 500.0
     private const val SPATIAL_GRID_CELL_DEGREES = 0.002
     private const val MAX_CONNECTION_PLANS = 10
+
+    private fun pathDistanceMeters(points: List<RoutePoint>): Double {
+        var distance = 0.0
+        for (i in 1 until points.size) {
+            val previous = points[i - 1]
+            val current = points[i]
+            distance += haversineMeters(previous.lat, previous.lon, current.lat, current.lon)
+        }
+        return distance
+    }
 
     private fun densifyBranchPoints(points: List<RoutePoint>): List<RoutePoint> {
         if (points.size < 2) return points

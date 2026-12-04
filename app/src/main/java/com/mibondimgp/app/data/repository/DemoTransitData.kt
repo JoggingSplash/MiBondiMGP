@@ -1,5 +1,6 @@
 package com.mibondimgp.app.data.repository
 
+import android.content.Context
 import com.mibondimgp.app.core.AppConstants
 import com.mibondimgp.app.data.model.ArrivalInfo
 import com.mibondimgp.app.data.model.BusLine
@@ -9,6 +10,7 @@ import com.mibondimgp.app.data.model.RoutePoint
 import com.mibondimgp.app.data.model.RouteTrack
 import com.mibondimgp.app.data.model.StopOption
 import com.mibondimgp.app.data.model.StreetOption
+import com.mibondimgp.app.data.remote.MuniJsonParser
 
 // Catálogo inicial de líneas de Mar del Plata y datos realistas por línea para Modo Demo.
 object DemoTransitData {
@@ -37,6 +39,7 @@ object DemoTransitData {
         BusLine("581", "581", "12 de Octubre", 0xFF118AB2),
         BusLine("591", "591", "12 de Octubre", 0xFFEF476F),
         BusLine("593", "593", "12 de Octubre", 0xFF3A86FF),
+        BusLine("593C", "593C", "12 de Octubre", 0xFF8338EC),
         BusLine("715", "715", "Batán", 0xFF8338EC),
         BusLine("717", "717", "Sierra de los Padres", 0xFF06D6A0),
         BusLine("720", "720", "Batán", 0xFFFFB703)
@@ -157,6 +160,18 @@ object DemoTransitData {
         }
     }
 
+    fun demoRouteStops(context: Context, lineCode: String, subline: String): List<StopOption> {
+        val directory = "stops"
+        val fixture = "stops_${lineCode}_${subline}.json"
+        val availableAssets = context.applicationContext.assets.list(directory).orEmpty().toSet()
+        if (fixture !in availableAssets) return emptyList()
+
+        val raw = context.applicationContext.assets.open("$directory/$fixture")
+            .bufferedReader()
+            .use { it.readText() }
+        return MuniJsonParser.parseStops(raw)
+    }
+
     fun demoArrivals(lineCode: String, stopId: String): List<ArrivalInfo> {
         val company = busLines.firstOrNull { it.code == lineCode }?.company ?: "MGP"
         return listOf(
@@ -164,6 +179,7 @@ object DemoTransitData {
                 lineCode = lineCode,
                 lineName = "Línea $lineCode",
                 destination = "Ramal A · $company ($stopId)",
+                branchName = "Ramal A",
                 etaText = "3 min",
                 etaMinutes = 3,
                 distanceMeters = 420,
@@ -173,6 +189,7 @@ object DemoTransitData {
                 lineCode = lineCode,
                 lineName = "Línea $lineCode",
                 destination = "Ramal B · $company",
+                branchName = "Ramal B",
                 etaText = "11 min",
                 etaMinutes = 11,
                 distanceMeters = 1850,
@@ -182,6 +199,7 @@ object DemoTransitData {
                 lineCode = lineCode,
                 lineName = "Línea $lineCode",
                 destination = "Ramal C · Refuerzo",
+                branchName = "Ramal C",
                 etaText = "19 min",
                 etaMinutes = 19,
                 distanceMeters = 3400,
@@ -453,6 +471,20 @@ object DemoTransitData {
             stops = branches.first().stops,
             branches = branches
         )
+    }
+
+    fun demoRoute(context: Context, lineCode: String, subline: String): RouteTrack {
+        val routeDirectory = "routes"
+        val availableAssets = context.applicationContext.assets.list(routeDirectory).orEmpty().toSet()
+        val directionalFixture = "route_${lineCode}_${subline}.json"
+        val genericFixture = "route_$lineCode.json"
+        val fixture = when {
+            directionalFixture in availableAssets -> "$routeDirectory/$directionalFixture"
+            genericFixture in availableAssets -> "$routeDirectory/$genericFixture"
+            else -> return demoRoute(lineCode, subline)
+        }
+        val raw = context.applicationContext.assets.open(fixture).bufferedReader().use { it.readText() }
+        return DemoRouteFixtureParser.parse(raw, lineCode, subline)
     }
 
     private fun branchSpecsForSingleLine(

@@ -4,6 +4,7 @@ import com.mibondimgp.app.data.model.BusLine
 import com.mibondimgp.app.data.model.RouteBranch
 import com.mibondimgp.app.data.model.RoutePoint
 import com.mibondimgp.app.data.model.RouteTrack
+import com.mibondimgp.app.data.remote.MuniJsonParser
 import com.mibondimgp.app.domain.routing.TransitGraphRouter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -233,5 +234,26 @@ class TransitGraphRouterTest {
         assertTrue(plans.isNotEmpty())
         assertEquals(1, plans.first().legs.size)
         assertEquals("563", plans.first().legs.first().lineCode)
+    }
+
+    @Test
+    fun buildGraph_usesStopsAsNodesAndRetainsRouteGeometryBetweenStops() {
+        val raw = javaClass.classLoader!!
+            .getResourceAsStream("route_501_ida.json")!!
+            .bufferedReader()
+            .use { it.readText() }
+        val track = MuniJsonParser.parseRoute(raw, lineCode = "93", subline = "0")
+        val line = BusLine("93", "501", "MGP", 0xFF00B4D8)
+
+        val graph = TransitGraphRouter.buildGraph(listOf(line), mapOf("93" to track))
+
+        assertTrue(track.branches.flatMap { it.stops }.all { stop ->
+            graph.nodes.any { node -> node.lat == stop.lat && node.lon == stop.lon }
+        })
+        assertTrue(
+            graph.adjacency.values.flatten().any { edge ->
+                !edge.isTransfer && edge.segmentPoints.size > 2
+            }
+        )
     }
 }

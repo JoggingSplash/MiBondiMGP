@@ -25,6 +25,6 @@ class MiBondiApp : Application() {
         webViewBridge = MuniWebViewBridge(this)
         val apiClient = MuniApiClient(sessionStore, webViewBridge)
         val favoritesStore = FavoritesStore(this)
-        repository = TransitRepository(apiClient, sessionStore, favoritesStore)
+        repository = TransitRepository(this, apiClient, sessionStore, favoritesStore)
     }
 }

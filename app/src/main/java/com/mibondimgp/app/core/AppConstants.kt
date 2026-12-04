@@ -27,6 +27,7 @@ object AppConstants {
         const val ACTION_STREETS = "RecuperarCallesPrincipalPorLinea"
         const val ACTION_INTERSECTIONS = "RecuperarInterseccionPorLineaYCalle"
         const val ACTION_STOPS = "RecuperarParadasConBanderaPorLineaCalleEInterseccion"
+        const val ACTION_ROUTE_STOPS = "RecuperarParadasConBanderaYDestinoPorLinea"
         const val ACTION_ROUTE = "RecuperarRecorridoParaMapaAbrevYAmpliPorEntidadYLinea"
         const val ACTION_ARRIVALS = "RecuperarProximosArribosW"
 
@@ -57,6 +58,10 @@ object AppConstants {
         const val MDP_CENTER_LAT = -38.0055 // gps
         const val MDP_CENTER_LON = -57.5426 // gps
         const val MAP_DEFAULT_ZOOM = 13.8
+        const val MAP_MIN_LAT = -38.30
+        const val MAP_MAX_LAT = -37.80
+        const val MAP_MIN_LON = -57.95
+        const val MAP_MAX_LON = -57.45
 
         const val DATASTORE_NAME = "mibondimgp_prefs"
         const val KEY_FAVORITES_JSON = "favorites_json"
@@ -93,6 +98,7 @@ object AppConstants {
         const val STOP_DWELL_MINUTES = 0.25
         const val TRANSFER_PENALTY_MINUTES = 10.0
         const val EARTH_RADIUS_METERS = 6_371_000.0
+        const val MAX_ROUTE_SEGMENT_JUMP_DEGREES = 0.035
     }
 
     object Messages {
@@ -124,6 +130,10 @@ object AppConstants {
         const val STOPS_MAP_TITLE = "Elegir parada en el mapa"
         const val STOPS_MAP_SELECT_BUTTON = "Seleccionar"
         const val STOPS_MAP_HINT = "Tocá una parada en el mapa"
+        const val STOPS_MAP_NO_MATCHING = "No hay paradas registradas sobre el trazado de este ramal."
+        const val STOPS_MAP_LOADING = "Cargando todas las paradas de la línea..."
+        const val STOPS_MAP_COUNT_FORMAT = "%d paradas disponibles para este ramal"
+        const val STOPS_MAP_ERROR_FORMAT = "No se pudieron cargar todas las paradas: %s"
         const val STOPS_CLOSE_MAP = "Cerrar"
 
         const val UPCOMING_ARRIVALS_TITLE = "Próximos Arribos"
@@ -186,7 +196,7 @@ object AppConstants {
         const val PLANNER_PICK_ORIGIN = "Elegir Origen"
         const val PLANNER_PICK_DESTINATION = "Elegir Destino"
         const val PLANNER_CLEAR = "Limpiar"
-        const val PLANNER_SHOW_MST = "Red AGM"
+        const val PLANNER_SHOW_MST = "Red" // AGM queda mal
         const val PLANNER_LOADING = "Calculando red de recorridos..."
         const val PLANNER_HINT = "Tocá el mapa para marcar Origen y Destino."
         const val PLANNER_NO_CONNECTION = "No hay colectivos que conecten esos puntos con ≤ 2 transbordos (radio 500 m)."

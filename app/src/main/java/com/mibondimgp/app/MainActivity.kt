@@ -159,7 +159,6 @@ private fun MiBondiRootScreen(viewModel: MiBondiViewModel) {
             AppSection.RECORRIDOS -> RoutesScreen(
                 state = state,
                 onSelectLine = viewModel::selectLine,
-                onSelectSubline = viewModel::selectSubline,
                 onSelectBranch = viewModel::selectBranch,
                 onRefreshArrivals = viewModel::refreshArrivals,
                 modifier = Modifier.padding(innerPadding)

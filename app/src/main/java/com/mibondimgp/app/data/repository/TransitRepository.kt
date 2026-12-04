@@ -1,5 +1,6 @@
 package com.mibondimgp.app.data.repository
 
+import android.content.Context
 import com.mibondimgp.app.data.model.ApiResult
 import com.mibondimgp.app.data.model.ArrivalInfo
 import com.mibondimgp.app.data.model.BusLine
@@ -11,12 +12,15 @@ import com.mibondimgp.app.data.model.StreetOption
 import com.mibondimgp.app.data.remote.CloudflareSessionStore
 import com.mibondimgp.app.data.remote.MuniApiClient
 import com.mibondimgp.app.data.remote.SessionStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 // Repositorio unificado de transporte de Mar del Plata.
 // Combina la API municipal real (webWS.php) con el Modo Demo local cuando está activo.
 class TransitRepository(
+    private val context: Context,
     private val apiClient: MuniApiClient,
     private val sessionStore: CloudflareSessionStore,
     private val favoritesStore: FavoritesStore
@@ -64,14 +68,32 @@ class TransitRepository(
         return apiClient.getStops(lineCode, streetCode, intersectionCode)
     }
 
+    suspend fun getRouteStops(
+        lineCode: String,
+        subline: String,
+        demoMode: Boolean
+    ): ApiResult<List<StopOption>> {
+        if (demoMode) {
+            return withContext(Dispatchers.IO) {
+                ApiResult.Success(
+                    DemoTransitData.demoRouteStops(context, lineCode, subline),
+                    fromCache = true
+                )
+            }
+        }
+        return apiClient.getRouteStops(lineCode, subline)
+    }
+
     suspend fun getArrivals(
         stopId: String,
         lineCode: String,
-        demoMode: Boolean,
-        fallbackBranchName: String? = null
+        demoMode: Boolean
     ): ApiResult<List<ArrivalInfo>> {
-        if (demoMode) return ApiResult.Success(DemoTransitData.demoArrivals(lineCode, stopId), fromCache = true)
-        return apiClient.getArrivals(stopId, lineCode, fallbackBranchName)
+        return if (demoMode) {
+            ApiResult.Success(DemoTransitData.demoArrivals(lineCode, stopId), fromCache = true)
+        } else {
+            apiClient.getArrivals(stopId, lineCode)
+        }
     }
 
     suspend fun getRoute(
@@ -79,7 +101,9 @@ class TransitRepository(
         subline: String,
         demoMode: Boolean
     ): ApiResult<RouteTrack> {
-        if (demoMode) return ApiResult.Success(DemoTransitData.demoRoute(lineCode, subline), fromCache = true)
+        if (demoMode) {
+            return ApiResult.Success(DemoTransitData.demoRoute(context, lineCode, subline), fromCache = true)
+        }
         return apiClient.getRoute(lineCode, subline)
     }
 

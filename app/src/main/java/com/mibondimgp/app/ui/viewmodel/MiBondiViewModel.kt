@@ -17,6 +17,7 @@ import com.mibondimgp.app.data.remote.SessionStatus
 import com.mibondimgp.app.data.repository.DemoTransitData
 import com.mibondimgp.app.data.repository.TransitRepository
 import com.mibondimgp.app.domain.routing.ConnectionPlan
+import com.mibondimgp.app.domain.routing.RouteStopMatcher
 import com.mibondimgp.app.domain.routing.GraphEdge
 import com.mibondimgp.app.domain.routing.TransitGraphRouter
 import com.mibondimgp.app.domain.routing.TransitNetworkGraph
@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -44,6 +47,9 @@ data class MainUiState(
     val intersections: List<IntersectionOption> = emptyList(),
     val selectedIntersection: IntersectionOption? = null,
     val stops: List<StopOption> = emptyList(),
+    val routeStops: List<StopOption> = emptyList(),
+    val isLoadingRouteStops: Boolean = false,
+    val routeStopsError: String? = null,
     val streetStops: List<StopOption> = emptyList(),
     val selectedStop: StopOption? = null,
     val quickStopCode: String = AppConstants.Defaults.DEFAULT_STOP_CODE,
@@ -81,8 +87,12 @@ class MiBondiViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private val cachedTracks = ConcurrentHashMap<String, RouteTrack>()
+    private val routeRequestLocks = ConcurrentHashMap<String, Mutex>()
+    private val routeFetchSemaphore = Semaphore(PREFETCH_CONCURRENCY)
+    private val networkGraphMutex = Mutex()
     private var cachedGraph: TransitNetworkGraph? = null
     private var cachedGraphKey: String = ""
+    private var routeRequestGeneration = 0L
 
     private data class PrefsSnapshot(
         val favorites: List<FavoriteStop>,
@@ -102,6 +112,11 @@ class MiBondiViewModel(
                 PrefsSnapshot(favorites, demoMode, hasChosenMode, session)
             }.collect { (favorites, demoMode, hasChosenMode, session) ->
                 val demoChanged = _uiState.value.demoMode != demoMode
+                if (demoChanged) {
+                    cachedTracks.clear()
+                    cachedGraph = null
+                    cachedGraphKey = ""
+                }
                 _uiState.update {
                     it.copy(
                         favorites = favorites,
@@ -140,31 +155,40 @@ class MiBondiViewModel(
             val line = _uiState.value.selectedLine
             selectLine(line)
             loadRoute(line.code, _uiState.value.selectedSubline)
-            prefetchRemainingRoutes(_uiState.value.lines, line.code, _uiState.value.selectedSubline, demoMode)
+            prefetchRemainingRoutes(_uiState.value.lines, line.code, demoMode)
         }
     }
 
     private fun prefetchRemainingRoutes(
         lines: List<BusLine>,
         activeLineCode: String,
-        subline: String,
         demoMode: Boolean
     ) {
         if (demoMode) return
         viewModelScope.launch {
-            val gate = Semaphore(PREFETCH_CONCURRENCY)
-                    coroutineScope {
-                        lines.filter { it.code != activeLineCode }.map { line ->
-                            async {
-                                gate.withPermit {
-                                    val res = repository.getRoute(line.code, subline, demoMode = false)
-                                    if (res is ApiResult.Success && res.data.points.isNotEmpty()) {
-                                        cachedTracks[line.code] = res.data
-                                    }
-                                }
-                            }
-                        }.awaitAll()
-                    }
+            coroutineScope {
+                lines.filter { it.code != activeLineCode }.map { line ->
+                    async { getOutboundRoute(line.code) }
+                }.awaitAll()
+            }
+        }
+    }
+
+    private suspend fun getOutboundRoute(lineCode: String): ApiResult<RouteTrack> {
+        val lock = routeRequestLocks.computeIfAbsent(lineCode) { Mutex() }
+        return lock.withLock {
+            cachedTracks[lineCode]?.let { return@withLock ApiResult.Success(it, fromCache = true) }
+            routeFetchSemaphore.withPermit {
+                val result = repository.getRoute(
+                    lineCode,
+                    AppConstants.Defaults.SUBLINE_OUTBOUND,
+                    demoMode = false
+                )
+                if (result is ApiResult.Success && result.data.points.isNotEmpty()) {
+                    cachedTracks[lineCode] = result.data
+                }
+                result
+            }
         }
     }
 
@@ -177,6 +201,9 @@ class MiBondiViewModel(
                 intersections = emptyList(),
                 selectedIntersection = null,
                 stops = emptyList(),
+                routeStops = emptyList(),
+                isLoadingRouteStops = true,
+                routeStopsError = null,
                 streetStops = emptyList(),
                 selectedStop = null,
                 arrivals = emptyList(),
@@ -187,6 +214,7 @@ class MiBondiViewModel(
             )
         }
         loadRoute(line.code, _uiState.value.selectedSubline)
+        loadRouteStops(line.code, _uiState.value.selectedSubline)
         viewModelScope.launch {
             when (val res = repository.getStreets(line.code, _uiState.value.demoMode)) {
                 is ApiResult.Success -> {
@@ -290,9 +318,9 @@ class MiBondiViewModel(
             ) {
                 is ApiResult.Success -> {
                     val firstStop = res.data.firstOrNull()
-                    val matchedBranchId = firstStop?.flag?.let { flag ->
+                    val matchedBranchId = firstStop?.branchKey?.let { branchKey ->
                         state.routeTrack?.branches?.firstOrNull {
-                            it.name.contains(flag, ignoreCase = true) || flag.contains(it.name, ignoreCase = true)
+                            RouteStopMatcher.matchesBranchKey(branchKey, it.branchKey)
                         }?.id
                     } ?: state.selectedBranchId
                     _uiState.update {
@@ -386,12 +414,8 @@ class MiBondiViewModel(
     private fun fetchArrivals(stopId: String, lineCode: String) {
         _uiState.update { it.copy(isLoadingArrivals = true, arrivalsError = null) }
         val state = _uiState.value
-        val activeBranchName = state.routeTrack?.branches
-            ?.firstOrNull { it.id == state.selectedBranchId }
-            ?.name
-            ?: state.selectedStop?.flag?.takeIf { it.isNotBlank() }
         viewModelScope.launch {
-            when (val res = repository.getArrivals(stopId, lineCode, state.demoMode, activeBranchName)) {
+            when (val res = repository.getArrivals(stopId, lineCode, state.demoMode)) {
                 is ApiResult.Success -> {
                     _uiState.update {
                         it.copy(
@@ -424,16 +448,81 @@ class MiBondiViewModel(
 
     fun selectSubline(subline: String) {
         _uiState.update { it.copy(selectedSubline = subline) }
-        loadRoute(_uiState.value.selectedLine.code, subline)
+        val lineCode = _uiState.value.selectedLine.code
+        loadRoute(lineCode, subline)
+        loadRouteStops(lineCode, subline)
     }
 
     fun selectBranch(branchId: String) {
         _uiState.update { it.copy(selectedBranchId = branchId) }
-        val branch = _uiState.value.routeTrack?.branches?.firstOrNull { it.id == branchId }
-        val firstStopLabel = branch?.stops?.firstOrNull()?.label
-        if (firstStopLabel != null && _uiState.value.demoMode) {
-            val stopId = _uiState.value.selectedStop?.id ?: _uiState.value.quickStopCode
-            fetchArrivals(stopId, _uiState.value.selectedLine.code)
+    }
+
+    private fun loadRouteStops(lineCode: String, subline: String) {
+        val demoMode = _uiState.value.demoMode
+        _uiState.update {
+            if (it.selectedLine.code == lineCode && it.selectedSubline == subline) {
+                it.copy(
+                    routeStops = emptyList(),
+                    isLoadingRouteStops = true,
+                    routeStopsError = null
+                )
+            } else {
+                it
+            }
+        }
+        viewModelScope.launch {
+            when (val res = repository.getRouteStops(lineCode, subline, demoMode)) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        if (
+                            it.selectedLine.code == lineCode &&
+                            it.selectedSubline == subline &&
+                            it.demoMode == demoMode
+                        ) {
+                            it.copy(
+                                routeStops = res.data,
+                                isLoadingRouteStops = false,
+                                routeStopsError = null
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+                is ApiResult.CloudflareRequired -> {
+                    _uiState.update {
+                        if (
+                            it.selectedLine.code == lineCode &&
+                            it.selectedSubline == subline &&
+                            it.demoMode == demoMode
+                        ) {
+                            it.copy(
+                                isLoadingRouteStops = false,
+                                routeStopsError = res.message,
+                                cloudflareRequired = true
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update {
+                        if (
+                            it.selectedLine.code == lineCode &&
+                            it.selectedSubline == subline &&
+                            it.demoMode == demoMode
+                        ) {
+                            it.copy(
+                                isLoadingRouteStops = false,
+                                routeStopsError = res.message
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -450,17 +539,32 @@ class MiBondiViewModel(
     }
 
     fun loadRoute(lineCode: String = _uiState.value.selectedLine.code, subline: String = _uiState.value.selectedSubline) {
-        _uiState.update { it.copy(isLoadingRoute = true, routeError = null) }
+        val requestGeneration = ++routeRequestGeneration
+        _uiState.update {
+            it.copy(
+                isLoadingRoute = true,
+                routeError = null,
+                routeTrack = null,
+                selectedBranchId = null
+            )
+        }
         viewModelScope.launch {
             val demoMode = _uiState.value.demoMode
-            when (val res = repository.getRoute(lineCode, subline, demoMode)) {
+            val routeResult = if (!demoMode && subline == AppConstants.Defaults.SUBLINE_OUTBOUND) {
+                getOutboundRoute(lineCode)
+            } else {
+                repository.getRoute(lineCode, subline, demoMode)
+            }
+            when (val res = routeResult) {
                 is ApiResult.Success -> {
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     val resolvedTrack = if (
                         res.data.points.isEmpty() &&
                         subline == AppConstants.Defaults.SUBLINE_INBOUND &&
                         !demoMode
                     ) {
-                        val idaRes = repository.getRoute(lineCode, AppConstants.Defaults.SUBLINE_OUTBOUND, false)
+                        val idaRes = getOutboundRoute(lineCode)
+                        if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                         if (idaRes is ApiResult.Success && idaRes.data.points.isNotEmpty()) {
                             val idaBranches = idaRes.data.branches
                             val vueltaBranches = idaBranches.map { br ->
@@ -479,7 +583,11 @@ class MiBondiViewModel(
                     } else {
                         res.data
                     }
-                    if (resolvedTrack.points.isNotEmpty()) {
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
+                    if (
+                        resolvedTrack.points.isNotEmpty() &&
+                        subline == AppConstants.Defaults.SUBLINE_OUTBOUND
+                    ) {
                         cachedTracks[lineCode] = resolvedTrack
                     }
                     _uiState.update {
@@ -492,6 +600,7 @@ class MiBondiViewModel(
                     }
                 }
                 is ApiResult.CloudflareRequired -> {
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     _uiState.update {
                         it.copy(
                             isLoadingRoute = false,
@@ -501,12 +610,25 @@ class MiBondiViewModel(
                     }
                 }
                 is ApiResult.NetworkError -> {
+                    if (!isCurrentRouteRequest(requestGeneration, lineCode, subline)) return@launch
                     _uiState.update {
                         it.copy(isLoadingRoute = false, routeError = res.message)
                     }
                 }
+
             }
         }
+    }
+
+    private fun isCurrentRouteRequest(
+        requestGeneration: Long,
+        lineCode: String,
+        subline: String
+    ): Boolean {
+        val state = _uiState.value
+        return requestGeneration == routeRequestGeneration &&
+            state.selectedLine.code == lineCode &&
+            state.selectedSubline == subline
     }
 
     fun toggleCurrentStopFavorite() {
@@ -543,6 +665,7 @@ class MiBondiViewModel(
         }
         fetchArrivals(fav.stopId, fav.lineCode)
         loadRoute(fav.lineCode, _uiState.value.selectedSubline)
+        loadRouteStops(fav.lineCode, _uiState.value.selectedSubline)
     }
 
     fun setDemoMode(enabled: Boolean) {
@@ -673,61 +796,57 @@ class MiBondiViewModel(
         }
     }
 
-    private suspend fun getOrBuildNetworkGraph(): TransitNetworkGraph {
-        val state = _uiState.value
-        val lines = state.lines
-        val demoMode = state.demoMode
-        val subline = AppConstants.Defaults.SUBLINE_OUTBOUND
-        val targetKey = "${demoMode}_${lines.size}_${cachedTracks.size}"
-        val existing = cachedGraph
-        if (existing != null && cachedGraphKey == targetKey && cachedTracks.size >= lines.size) {
-            return existing
-        }
+    private suspend fun getOrBuildNetworkGraph(): TransitNetworkGraph =
+        networkGraphMutex.withLock {
+            val state = _uiState.value
+            val lines = state.lines
+            val demoMode = state.demoMode
+            val lineCodes = lines.map { it.code }.toSet()
+            val targetKey = networkGraphKey(demoMode, lines, cachedTracks.keys)
+            cachedGraph?.takeIf { cachedGraphKey == targetKey }?.let { return@withLock it }
 
-        _uiState.update { it.copy(isBuildingNetworkGraph = true) }
-        if (demoMode) {
-            for (line in lines) {
-                if (!cachedTracks.containsKey(line.code)) {
-                    cachedTracks[line.code] = DemoTransitData.demoRoute(line.code, subline)
+            _uiState.update { it.copy(isBuildingNetworkGraph = true) }
+            if (demoMode) {
+                for (line in lines) {
+                    cachedTracks.putIfAbsent(
+                        line.code,
+                        DemoTransitData.demoRoute(line.code, AppConstants.Defaults.SUBLINE_OUTBOUND)
+                    )
                 }
-            }
-        } else {
-            val missing = lines.filter { !cachedTracks.containsKey(it.code) }
-            if (missing.isNotEmpty()) {
-                val gate = Semaphore(PREFETCH_CONCURRENCY)
-                var sawCloudflare = false
-                coroutineScope {
+            } else {
+                val missing = lines.filter { !cachedTracks.containsKey(it.code) }
+                val routeResults = coroutineScope {
                     missing.map { line ->
-                        async {
-                            gate.withPermit {
-                                when (val res = repository.getRoute(line.code, subline, demoMode = false)) {
-                                    is ApiResult.Success -> {
-                                        if (res.data.points.isNotEmpty()) {
-                                            cachedTracks[line.code] = res.data
-                                        }
-                                    }
-                                    is ApiResult.CloudflareRequired -> {
-                                        sawCloudflare = true
-                                    }
-                                    is ApiResult.NetworkError -> Unit
-                                }
-                            }
-                        }
+                        async { getOutboundRoute(line.code) }
                     }.awaitAll()
                 }
-                if (sawCloudflare && cachedTracks.isEmpty()) {
+                if (
+                    routeResults.any { it is ApiResult.CloudflareRequired } &&
+                    cachedTracks.keys.none { it in lineCodes }
+                ) {
                     _uiState.update { it.copy(cloudflareRequired = true) }
                 }
             }
+
+            val snapshot = cachedTracks.filterKeys { it in lineCodes }
+            val built = withContext(Dispatchers.Default) {
+                TransitGraphRouter.buildGraph(lines, snapshot)
+            }
+            cachedGraph = built
+            cachedGraphKey = networkGraphKey(demoMode, lines, snapshot.keys)
+            built
         }
 
-        val snapshot = cachedTracks.toMap()
-        val built = withContext(Dispatchers.Default) {
-            TransitGraphRouter.buildGraph(lines, snapshot)
-        }
-        cachedGraph = built
-        cachedGraphKey = "${demoMode}_${lines.size}_${snapshot.size}"
-        return built
+    private fun networkGraphKey(
+        demoMode: Boolean,
+        lines: List<BusLine>,
+        cachedLineCodes: Collection<String>
+    ): String {
+        val lineCodes = lines.map { it.code }.sorted().joinToString(",")
+        val cachedCodes = cachedLineCodes.filter { cached -> lines.any { it.code == cached } }
+            .sorted()
+            .joinToString(",")
+        return "$demoMode|$lineCodes|$cachedCodes"
     }
 
     fun clearCookies() {
